@@ -1,14 +1,14 @@
 {
   "Product": "Glint",
-  "Version": "0.1.15",
-  "FileVersion": "0.1.15.0",
-  "Commit": "c0388e97c47742fd94fd9cada33ed48970656438",
+  "Version": "0.1.16",
+  "FileVersion": "0.1.16.0",
+  "Commit": "4c0e2649041bf1758f46fc72f0f70f69d9730870",
   "WorkingTreeDirty": false,
   "Binary": "Glint.exe",
   "Files": [
     {
       "Path": "Glint.exe",
-      "SHA256": "20F30D2B052814EDF317E474F91EE5BF186DB8EA98A13898531F3B0F5F6EAFD4"
+      "SHA256": "3F3438D4BD3EBBDDC87C37AF6A7B14E100F6D3C93B7B257BB1CA33EE420C12A3"
     },
     {
       "Path": "README.md",
