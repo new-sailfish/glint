@@ -319,6 +319,43 @@ void candidate_enter_reaches_edit_until_all_candidate_lists_close() {
             "ordinary Enter activates once all candidate lists close");
 }
 
+void composition_end_releases_shortcuts_without_candidate_close() {
+    Keyboard keyboard; keyboard.set();
+    SearchControls controls;
+    controls.focus(controls.edit);
+    controls.select(0);
+    controls.set_edit_selection(3, 3);
+    SendMessageW(controls.edit, WM_IME_STARTCOMPOSITION, 0, 0);
+    SendMessageW(controls.edit, WM_IME_NOTIFY, IMN_OPENCANDIDATE, 1);
+    SendMessageW(controls.edit, WM_IME_NOTIFY, IMN_OPENCANDIDATE, 2);
+    SendMessageW(controls.edit, WM_IME_NOTIFY, IMN_CLOSECANDIDATE, 1);
+    SendMessageW(controls.edit, WM_IME_ENDCOMPOSITION, 0, 0);
+
+    require(GetActiveWindow() == GetAncestor(controls.edit, GA_ROOT) && GetFocus() == controls.edit,
+            "search stays active with focus on EDIT after composition");
+    require(!controls.route_key(VK_DOWN), "ended composition releases Down to search navigation");
+    for (const UINT key : {VK_UP, VK_TAB, VK_ESCAPE, VK_F2, VK_F6})
+        require(!controls.route_key(key), "ended composition releases shortcuts without changing focus");
+    keyboard.set(MOD_SHIFT);
+    require(!controls.route_key(VK_TAB), "ended composition releases Shift+Tab");
+    keyboard.set(MOD_CONTROL);
+    require(!controls.route_key('F'), "ended composition releases Ctrl+F");
+    keyboard.set();
+    require(controls.route_key(VK_RETURN) && controls.activations == 1,
+            "ended composition releases Enter to activate the selection");
+    require(controls.edit_keydowns == 0, "shortcuts do not fall through to native EDIT");
+
+    require(glint::navigate_recent_results(controls.edit, controls.list, VK_TAB), "Tab advances recent cards");
+    controls.require_selection(1);
+    require(glint::navigate_recent_results(controls.edit, controls.list, VK_TAB, true), "Shift+Tab reverses recent cards");
+    controls.require_selection(0);
+    require(GetFocus() == controls.edit, "recent-card navigation retains edit focus");
+    require(glint::navigate_search_results(controls.edit, controls.list, VK_DOWN), "Down focuses search results");
+    require(GetFocus() == controls.list, "search results receive focus");
+    require(glint::navigate_search_results(controls.edit, controls.list, VK_UP), "Up returns to search edit");
+    controls.require_edit_unchanged(3, 3);
+}
+
 void translated_process_key_reaches_native_edit() {
     SearchControls controls;
     controls.select(0);
@@ -801,6 +838,7 @@ int main() {
         {"Refresh preserves unrelated focus", refresh_does_not_take_focus_from_unrelated_control},
         {"Composition Enter reaches native EDIT", composition_enter_reaches_native_edit_without_activation},
         {"Candidate Enter reaches native EDIT until all lists close", candidate_enter_reaches_edit_until_all_candidate_lists_close},
+        {"Composition end releases shortcuts without candidate close", composition_end_releases_shortcuts_without_candidate_close},
         {"Translated VK_PROCESSKEY reaches native EDIT", translated_process_key_reaches_native_edit},
         {"Completing IME during Enter never reuses it for activation", completing_composition_during_enter_does_not_reuse_it_for_activation},
         {"Enter without results reaches native EDIT", enter_without_results_reaches_native_edit},

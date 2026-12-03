@@ -42,12 +42,11 @@ private:
                                           UINT_PTR id, DWORD_PTR data) {
         auto* self = reinterpret_cast<SearchInputMethod*>(data);
         if (message == WM_IME_STARTCOMPOSITION) self->composing_ = true;
-        if (message == WM_IME_ENDCOMPOSITION) self->composing_ = false;
         if (message == WM_IME_NOTIFY) {
             if (wparam == IMN_OPENCANDIDATE) self->candidate_lists_ |= static_cast<DWORD_PTR>(lparam);
             if (wparam == IMN_CLOSECANDIDATE) self->candidate_lists_ &= ~static_cast<DWORD_PTR>(lparam);
         }
-        if (message == WM_KILLFOCUS || message == WM_NCDESTROY) {
+        if (message == WM_IME_ENDCOMPOSITION || message == WM_KILLFOCUS || message == WM_NCDESTROY) {
             self->composing_ = false;
             self->candidate_lists_ = 0;
         }
