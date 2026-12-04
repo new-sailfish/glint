@@ -58,6 +58,24 @@ void exercise(const std::filesystem::path& path) {
     require(search(reopened, L"52").size() == 1, "shutdown flushes tail");
     require(reopened.hot(L"").size() == 50, "startup warms only 50 entries");
 }
+void mixed_case_schemes(const std::filesystem::path& path) {
+    const std::wstring urls[] = {L"HTTP://example.test/FullPath?Query=1#fragment", L"hTtPs://example.test/Case#Anchor"};
+    {
+        TabHistoryStorage store(path);
+        for (const auto& url : urls) {
+            auto tab = entry(1);
+            tab.url = url;
+            store.record(tab);
+            auto hot = store.hot(url);
+            require(hot.size() == 1 && hot.front().url == url, "hot cache preserves full mixed-case URL");
+        }
+    }
+    TabHistoryStorage reopened(path);
+    for (const auto& url : urls) {
+        auto rows = search(reopened, url);
+        require(rows.size() == 1 && rows.front().url == url, "persisted history preserves full mixed-case URL");
+    }
+}
 void blocked(const std::filesystem::path& file) {
     auto gate = std::make_shared<std::promise<void>>();
     auto entered = std::make_shared<std::promise<void>>();
@@ -119,10 +137,11 @@ INSERT INTO history SELECT printf('key%d',number),printf('item%d',number),'Searc
 int main() {
     const auto root = std::filesystem::temp_directory_path() /
         ("glint-storage-" + std::to_string(std::random_device{}()));
-    try { exercise(root / "history.db"); blocked(root / "blocked.db"); retry_and_prune(root / "retry.db"); }
+    try { exercise(root / "history.db"); mixed_case_schemes(root / "scheme.db"); blocked(root / "blocked.db"); retry_and_prune(root / "retry.db"); }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
     std::error_code ignored;
     std::filesystem::remove(root / "history.db", ignored);
+    std::filesystem::remove(root / "scheme.db", ignored);
     std::filesystem::remove(root / "blocked.db", ignored);
     std::filesystem::remove(root / "retry.db", ignored);
     std::filesystem::remove(root, ignored);

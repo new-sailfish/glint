@@ -10,6 +10,7 @@
   const DEFAULT_HOST = 'com.glint.host';
   const MIN_RECONNECT_MS = 500;
   const MAX_RECONNECT_MS = 30000;
+  const REMOVAL_GRACE_MS = 50;
 
   // Keep both the worker and popup in the five-file embedded extension bundle.
   const messages = {
@@ -183,6 +184,7 @@
       this.listenersAttached = false;
       this.syncing = false;
       this.pendingEvents = [];
+      this.pendingRemovals = new Map();
       this.eventChain = Promise.resolve();
       this.syncQueue = Promise.resolve();
       this.index = new Map();
@@ -196,8 +198,11 @@
     attachListeners() {
       if (this.listenersAttached || !this.api || !this.api.tabs) return;
       const events = this.api.tabs;
-      events.onCreated && events.onCreated.addListener(tab => this.queueEvent({kind: 'upsert', tabId: tab.id}));
-      events.onUpdated && events.onUpdated.addListener(tabId => this.queueEvent({kind: 'upsert', tabId}));
+      const queueTab = (tabId, tab) => this.queueEvent({kind: 'upsert', tabId,
+        snapshot: tab && tab.id === tabId && tab.incognito === false ? normalizeTab(tab) : undefined,
+        unsafeSnapshot: Boolean(tab && (tab.id !== tabId || tab.incognito !== false))});
+      events.onCreated && events.onCreated.addListener(tab => queueTab(tab.id, tab));
+      events.onUpdated && events.onUpdated.addListener((tabId, _changeInfo, tab) => queueTab(tabId, tab));
       events.onActivated && events.onActivated.addListener(info => {
         this.queueEvent({kind: 'upsert', tabId: info.tabId});
       });
@@ -238,6 +243,7 @@
       // A complete snapshot follows every desktop reconnect. Do not buffer
       // offline metadata in the native port for a future desktop process.
       if (!this.desktopConnected) return;
+      if (event.kind === 'remove') this.pendingRemovals.set(Number(event.tabId), event);
       if (this.syncing) {
         this.pendingEvents.push(event);
         return;
@@ -260,29 +266,46 @@
       const tabId = Number(event.tabId);
       if (event.kind === 'remove') {
         const isClose = event.reason === 'closed' || event.reason === 'window_closed';
-        const reason = isClose && !canArchive(this.index.get(tabId)) ? 'unclassified' : event.reason;
+        const reason = isClose && (event.unsafeSnapshot || !canArchive(this.index.get(tabId))) ? 'unclassified' : event.reason;
+        if (this.pendingRemovals.get(tabId) === event) this.pendingRemovals.delete(tabId);
         this.index.delete(tabId);
         this.accessTimes.delete(tabId);
         this.send({type: 'remove', tabId, reason}, epoch);
         return;
       }
+      let tab;
       try {
-        const tab = await this.api.tabs.get(tabId);
-        if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
-        if (tab.incognito) {
-          this.accessTimes.delete(tabId);
-          if (this.index.delete(tabId)) this.send({type: 'remove', tabId, reason: 'unclassified'}, epoch);
-          return;
-        }
-        const normalized = this.normalizeCurrentTab(tab);
-        this.index.set(normalized.tabId, normalized);
-        this.send({type: 'upsert', tab: normalized});
+        tab = await this.api.tabs.get(tabId);
       } catch (_) {
         if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
+        if (!this.pendingRemovals.has(tabId)) {
+          await this.wait(REMOVAL_GRACE_MS);
+          if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
+        }
+        const removal = this.pendingRemovals.get(tabId);
+        if (removal) {
+          if (event.unsafeSnapshot) removal.unsafeSnapshot = true;
+          if (event.snapshot && !removal.unsafeSnapshot) {
+            const normalized = {...event.snapshot, lastAccessed: this.accessTimes.get(tabId) || 0};
+            this.index.set(tabId, normalized);
+            this.send({type: 'upsert', tab: normalized}, epoch);
+          }
+          return;
+        }
         this.index.delete(tabId);
         this.accessTimes.delete(tabId);
         this.send({type: 'remove', tabId, reason: 'unavailable'}, epoch);
+        return;
       }
+      if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
+      if (tab.incognito) {
+        this.accessTimes.delete(tabId);
+        if (this.index.delete(tabId)) this.send({type: 'remove', tabId, reason: 'unclassified'}, epoch);
+        return;
+      }
+      const normalized = this.normalizeCurrentTab(tab);
+      this.index.set(normalized.tabId, normalized);
+      this.send({type: 'upsert', tab: normalized}, epoch);
     }
 
     syncSnapshot() {
@@ -301,7 +324,16 @@
         const tabs = await this.api.tabs.query({});
         if (!this.desktopConnected || epoch !== this.connectionEpoch) return;
         const normalized = tabs.filter(tab => !tab.incognito).map(tab => this.normalizeCurrentTab(tab));
-        this.index = new Map(normalized.map(tab => [tab.tabId, tab]));
+        const nextIndex = new Map(normalized.map(tab => [tab.tabId, tab]));
+        const observed = this.pendingRemovals.size ? new Set(tabs.map(tab => tab.id)) : null;
+        for (const tabId of this.pendingRemovals.keys()) {
+          const previous = this.index.get(tabId);
+          if (!observed.has(tabId) && canArchive(previous)) {
+            nextIndex.set(tabId, previous);
+            normalized.push(previous);
+          }
+        }
+        this.index = nextIndex;
         this.send({type: 'snapshot', tabs: normalized}, epoch);
       } finally {
         // A failed manual refresh must not discard closes received during query.
@@ -398,6 +430,7 @@
     setDesktopState(connected, generation = null) {
       this.connectionEpoch++;
       this.index.clear();
+      this.pendingRemovals.clear();
       this.desktopConnected = connected;
       this.desktopGeneration = generation;
       this.syncing = false;

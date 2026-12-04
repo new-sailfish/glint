@@ -179,8 +179,10 @@ struct TabHistoryStorage::Impl {
         }
     }
     void record(Tab tab) {
+        auto scheme = tab.url.substr(0, 8);
+        for (auto& unit : scheme) if (unit >= L'A' && unit <= L'Z') unit += L'a' - L'A';
         if (tab.key.source != TabSource::History || tab.closed_at < cutoff() ||
-            !(tab.url.starts_with(L"http://") || tab.url.starts_with(L"https://"))) return;
+            !(scheme.starts_with(L"http://") || scheme.starts_with(L"https://"))) return;
         tab.key = {0, 0, TabSource::History, history_url_key(tab.url)};
         tab.close_count = 1;
         std::lock_guard lock(mutex);

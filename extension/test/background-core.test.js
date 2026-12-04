@@ -81,6 +81,89 @@ test('individual and window closes use the same privacy checks', async () => {
   }
 });
 
+async function closeRaceFixture(wait = async () => {}) {
+  const {api, tabs} = fakeApi();
+  const port = portFake();
+  const bridge = new TabBridge({api, wait});
+  readyBridge(bridge, port); bridge.attachListeners();
+  await bridge.syncSnapshot();
+  port.messages.length = 0;
+  return {api, tabs, bridge, messages: port.messages};
+}
+
+test('queued creation, navigation and activation preserve the final snapshot before close', async () => {
+  const {api, bridge, messages} = await closeRaceFixture();
+  const fresh = {id: 3, windowId: 10, title: 'New Tab', url: 'chrome://newtab/', incognito: false};
+  const loaded = {...fresh, title: 'Loaded', url: 'https://new.test/final#section'};
+  api.tabs.onCreated.forEach(fn => fn(fresh));
+  api.tabs.onUpdated.forEach(fn => fn(3, {url: loaded.url}, loaded));
+  api.tabs.onActivated.forEach(fn => fn({tabId: 3, windowId: 10}));
+  api.tabs.onRemoved.forEach(fn => fn(3, {isWindowClosing: false}));
+  await bridge.eventChain;
+  assert.deepEqual(messages.map(message => message.type), ['upsert', 'upsert', 'remove']);
+  assert.deepEqual(messages.slice(0, 2).map(message => message.tab), [normalizeTab(fresh), normalizeTab(loaded)]);
+  assert.deepEqual(messages[2], {version: 1, desktopGeneration: 1, type: 'remove', tabId: 3, reason: 'closed'});
+  assert.equal(bridge.index.has(3), false);
+});
+
+test('a late close IPC during the failed-read grace period wins over unavailable', async () => {
+  let releaseWait;
+  const {api, tabs, bridge, messages} = await closeRaceFixture(() => new Promise(resolve => { releaseWait = resolve; }));
+  tabs.shift();
+  api.tabs.onActivated.forEach(fn => fn({tabId: 1, windowId: 10}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof releaseWait, 'function');
+  assert.deepEqual(messages, []);
+  assert.equal(bridge.index.has(1), true);
+  api.tabs.onRemoved.forEach(fn => fn(1, {isWindowClosing: false}));
+  releaseWait();
+  await bridge.eventChain;
+  assert.deepEqual(messages.map(message => message.reason), ['closed']);
+});
+
+test('private and unknown-privacy event snapshots cannot be recovered after a failed read', async () => {
+  for (const incognito of [true, undefined]) {
+    const {api, bridge, messages} = await closeRaceFixture();
+    const snapshot = {id: 3, windowId: 10, title: 'Sensitive', url: 'https://private.test', incognito};
+    api.tabs.onUpdated.forEach(fn => fn(3, {}, snapshot));
+    api.tabs.onRemoved.forEach(fn => fn(3, {isWindowClosing: false}));
+    await bridge.eventChain;
+    assert.deepEqual(messages, [{version: 1, desktopGeneration: 1, type: 'remove', tabId: 3, reason: 'unclassified'}]);
+  }
+});
+
+test('replacement after a failed read removes the old tab once without archiving', async () => {
+  const {api, tabs, bridge, messages} = await closeRaceFixture();
+  tabs.shift();
+  api.tabs.onActivated.forEach(fn => fn({tabId: 1, windowId: 10}));
+  api.tabs.onReplaced.forEach(fn => fn(2, 1));
+  await bridge.eventChain;
+  assert.deepEqual(messages.map(message => message.type), ['remove', 'upsert']);
+  assert.equal(messages[0].reason, 'replaced');
+  assert.equal(messages[0].tabId, 1);
+  assert.equal(messages[1].tab.tabId, 2);
+});
+
+test('reconnect during the failed-read grace period cannot remove a new generation tab', async () => {
+  let releaseWait;
+  const {api, tabs, bridge, messages} = await closeRaceFixture(() => new Promise(resolve => { releaseWait = resolve; }));
+  const old = tabs.shift();
+  api.tabs.onActivated.forEach(fn => fn({tabId: 1, windowId: 10}));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof releaseWait, 'function');
+  api.tabs.onRemoved.forEach(fn => fn(1, {isWindowClosing: false}));
+  bridge.setDesktopState(false);
+  tabs.push({...old, url: 'https://new-session.test'});
+  bridge.setDesktopState(true, 2);
+  const sync = bridge.syncSnapshot();
+  await new Promise(resolve => setImmediate(resolve));
+  releaseWait();
+  await sync;
+  await bridge.eventChain;
+  assert.deepEqual(messages.map(message => message.type), ['snapshot']);
+  assert.equal(bridge.index.get(1).url, 'https://new-session.test');
+});
+
 test('normalizeTab keeps valid browser access times and rejects invalid values', () => {
   assert.equal(normalizeTab({id: 1, lastAccessed: 1730000000123.75}).lastAccessed, 1730000000123);
   for (const lastAccessed of [undefined, null, -1, NaN, Infinity, '1730000000123', Number.MAX_SAFE_INTEGER + 1]) {
