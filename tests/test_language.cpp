@@ -14,15 +14,15 @@ void require(bool condition, const char* message) {
 void check_language_settings_message() {
     const auto chinese_system = glint::language_settings_message(Preference::System,
         resolve(Preference::System, L"zh-HK"));
-    require(chinese_system == R"({"language":"zh-CN","preference":"system","type":"language_settings","version":1})",
+    require(chinese_system == R"({"expectedExtensionVersion":"0.1.7","language":"zh-CN","preference":"system","type":"language_settings","version":1})",
         "language settings carry the desktop preference and effective Chinese language");
     const auto explicit_english = glint::language_settings_message(Preference::English,
         resolve(Preference::English, L"zh-CN"));
-    require(explicit_english == R"({"language":"en","preference":"en","type":"language_settings","version":1})",
+    require(explicit_english == R"({"expectedExtensionVersion":"0.1.7","language":"en","preference":"en","type":"language_settings","version":1})",
         "explicit English overrides the desktop Chinese UI locale in the wire message");
     const auto explicit_chinese = glint::language_settings_message(Preference::Chinese,
         resolve(Preference::Chinese, L"en-US"));
-    require(explicit_chinese == R"({"language":"zh-CN","preference":"zh-CN","type":"language_settings","version":1})",
+    require(explicit_chinese == R"({"expectedExtensionVersion":"0.1.7","language":"zh-CN","preference":"zh-CN","type":"language_settings","version":1})",
         "explicit Chinese overrides the desktop English UI locale in the wire message");
     glint::FrameReader reader;
     const auto framed = glint::encode_frame(chinese_system);
@@ -49,7 +49,7 @@ void check_language_settings_fanout() {
     require(recipients == std::vector<glint::ConnectionId>{41, 72},
         "broadcast reaches pending and synchronized profiles, skips invalid IDs, and continues after rejection");
     require(messages.size() == 2 && messages[0] == messages[1] &&
-        messages[0] == R"({"language":"en","preference":"system","type":"language_settings","version":1})",
+        messages[0] == R"({"expectedExtensionVersion":"0.1.7","language":"en","preference":"system","type":"language_settings","version":1})",
         "all profiles receive the same snapshot of the desktop language");
     require(glint::send_language_settings(connections, Preference::English, Language::English,
         [](glint::ConnectionId, const std::string&) { return true; }),

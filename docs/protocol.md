@@ -28,17 +28,19 @@ The extension UI distinguishes a native port from a connected desktop.
 
 ```json
 {"type":"hello","version":1,"sessionId":"runtime-session",
- "profileId":"profile-id","browser":"Chrome","profileLabel":"Default"}
+ "profileId":"profile-id","browser":"Chrome","profileLabel":"Default","extensionVersion":"0.1.7"}
 ```
 
 `profileLabel` is optional because an extension cannot reliably discover the
 browser profile's display name. The bridge may provide a configured label.
 
+`extensionVersion` identifies the running worker, not the native protocol. Missing, invalid or older triplets require a manual reload; they do not prevent synchronization. No reload command is sent.
+
 The desktop replies to every accepted `hello` with its current language and
 broadcasts changes to every connected profile:
 
 ```json
-{"type":"language_settings","version":1,"preference":"system","language":"zh-CN"}
+{"type":"language_settings","version":1,"preference":"system","language":"zh-CN","expectedExtensionVersion":"0.1.7"}
 ```
 
 `preference` is `system`, `en`, or `zh-CN`; `language` is the resolved `en` or

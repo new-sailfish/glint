@@ -13,6 +13,7 @@
 #include "hotkey_window.hpp"
 #include "update_controller.hpp"
 #include "update_window.hpp"
+#include "upgrade_window.hpp"
 #include "update_install.hpp"
 #include "search_navigation.hpp"
 #include "search_results.hpp"
@@ -73,6 +74,7 @@ constexpr UINT ID_CONNECTION_DETAILS = 1009;
 constexpr UINT ID_LANGUAGE_SYSTEM = 1010;
 constexpr UINT ID_LANGUAGE_ENGLISH = 1011;
 constexpr UINT ID_LANGUAGE_CHINESE = 1012;
+constexpr UINT ID_UPGRADE_GUIDE = 1013;
 constexpr UINT_PTR ID_LANGUAGE_RETRY = 2005;
 constexpr wchar_t kClassName[] = L"Glint.SearchWindow";
 
@@ -103,6 +105,7 @@ public:
         else show_search();
         MSG message;
         while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            if (guide_ && guide_->translate(message)) continue;
             if (update_window_ && update_window_->translate(message)) continue;
             if (hotkey_window_ && hotkey_window_->translate(message)) continue;
             // WM_DESTROY clears the owned windows before WM_QUIT is read;
@@ -194,6 +197,10 @@ private:
     std::atomic_bool open_urls_dirty_ = true;
     std::atomic_bool history_dirty_ = false;
     ConnectionOverview connection_overview_;
+    std::filesystem::path guide_path_;
+    std::unique_ptr<UpgradeGuideWindow> guide_;
+    std::optional<UpgradeGuideState> guide_state_;
+    bool saw_old_extension_ = false;
     PipeServer pipe_;
     desktop::DesktopTargetService desktop_targets_;
     icons::Cache icon_cache_;
@@ -237,6 +244,7 @@ private:
             if (wparam == STARTUP_TIMER && self->pipe_.ready()) {
                 KillTimer(hwnd, STARTUP_TIMER);
                 update::acknowledge_update_startup();
+                self->initialize_guide();
                 if (!self->startup_warnings_.empty()) {
                     std::wstring details;
                     for (const auto& warning : self->startup_warnings_) { if (!details.empty()) details += L"\r\n\r\n"; details += warning; }
@@ -267,7 +275,12 @@ private:
             if (LOWORD(wparam) == ID_TRAY_SHOW) { self->show_search(); return 0; }
             if (LOWORD(wparam) == ID_TRAY_HOTKEY) { self->configure_hotkey(); return 0; }
             if (LOWORD(wparam) == ID_TRAY_SETUP) { self->show_setup(); return 0; }
-            if (LOWORD(wparam) == ID_CONNECTION_DETAILS) { self->toggle_connections(); return 0; }
+            if (LOWORD(wparam) == ID_UPGRADE_GUIDE) { self->show_guide(); return 0; }
+            if (LOWORD(wparam) == ID_CONNECTION_DETAILS) {
+                if (self->connection_overview_.reload_count() && self->guide_state_) self->show_guide();
+                else self->toggle_connections();
+                return 0;
+            }
             if (LOWORD(wparam) == ID_TRAY_UPDATE) { self->show_updates(true); return 0; }
             if (LOWORD(wparam) == ID_TRAY_INSTALL) { self->show_updates(false); if (self->updater_) self->updater_->install(); return 0; }
             if (LOWORD(wparam) == ID_TRAY_EXIT) { DestroyWindow(hwnd); return 0; }
@@ -562,7 +575,7 @@ private:
         ListView_SetColumnWidth(list_, 0, available * 44 / 100);
         ListView_SetColumnWidth(list_, 1, available * 34 / 100);
         ListView_SetColumnWidth(list_, 2, available - available * 44 / 100 - available * 34 / 100);
-        const int state_width = (std::min)(px(140), available * 28 / 100);
+        const int state_width = (std::min)(px(232), available * 44 / 100);
         const int count_width = (std::min)(px(80), available * 17 / 100);
         ListView_SetColumnWidth(connection_list_, 0, available - state_width - count_width);
         ListView_SetColumnWidth(connection_list_, 1, state_width);
@@ -736,6 +749,25 @@ private:
         return hotkey_.active() ? hotkey::name(hotkey_.current()) : std::wstring{};
     }
 
+    void initialize_guide() {
+        if (guide_state_) return;
+        const auto root = std::filesystem::path(win::local_app_data());
+        if (!root.is_absolute()) return;
+        guide_path_ = root / L"Glint" / L"cache" / L"upgrade-guides.json";
+        const auto registration = setup::read_registration();
+        const auto connections = index_.connections();
+        const bool existing = !registration.chrome_id.empty() || !registration.edge_id.empty() || registration.chrome_current || registration.edge_current ||
+            saw_old_extension_ || std::any_of(connections.begin(), connections.end(), [](const auto& item) { return is_extension_outdated(item.extension_version); });
+        guide_state_ = load_guides(guide_path_, existing, GLINT_VERSION_STRING);
+        if (guide_state_->needed(existing)) show_guide();
+    }
+    void show_guide() {
+        if (!guide_state_) return;
+        if (!guide_) guide_ = std::make_unique<UpgradeGuideWindow>(window_, [this] { return guide_state_->acknowledge(guide_path_, GLINT_VERSION_STRING); });
+        auto entries = unread_guides(guide_state_->completed);
+        if (entries.empty()) entries = std::span(kUpgradeGuides).last(1);
+        guide_->show(entries, connection_overview_);
+    }
     void show_setup() {
         if (!setup_) return;
         setup_->update_connection(index_.connections(), active_hotkey_name());
@@ -745,6 +777,7 @@ private:
     void show_tray_menu() {
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, ID_TRAY_SHOW, i18n::text(L"Show search", L"显示搜索"));
+        AppendMenuW(menu, MF_STRING, ID_UPGRADE_GUIDE, i18n::text(L"Extension update guide", L"扩展升级引导"));
         AppendMenuW(menu, MF_STRING, ID_TRAY_SETUP, i18n::text(L"Connect browser (setup)", L"连接新的浏览器（安装引导）"));
         AppendMenuW(menu, MF_STRING, ID_TRAY_HOTKEY, i18n::text(L"Configure shortcut", L"配置全局热键"));
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(language_menu()), L"Language / 语言");
@@ -859,6 +892,7 @@ private:
             setup_->update_connection(index_.connections(), active_hotkey_name());
         }
         if (hotkey_window_) hotkey_window_->refresh_language();
+        if (guide_) guide_->refresh_language();
         if (update_window_ && updater_) update_window_->refresh(updater_->snapshot());
         // Translation does not change the query or connection data. Updating
         // cells in place preserves selection, keyboard focus and scroll.
@@ -870,7 +904,7 @@ private:
         for (std::size_t i = 0; i < profiles.size(); ++i) {
             auto name = profiles[i].name();
             ListView_SetItemText(connection_list_, static_cast<int>(i), 0, name.data());
-            const auto* state = profiles[i].state == ProfileConnectionState::connected ? i18n::text(L"Connected", L"已连接")
+            const auto* state = profiles[i].state == ProfileConnectionState::connected ? profiles[i].connected_label()
                 : profiles[i].state == ProfileConnectionState::synchronizing ? i18n::text(L"Syncing", L"正在同步") : i18n::text(L"Disconnected", L"未连接");
             ListView_SetItemText(connection_list_, static_cast<int>(i), 1, const_cast<LPWSTR>(state));
         }
@@ -979,6 +1013,7 @@ private:
         }));
         std::wstring summary = i18n::text(L"Connected: ", L"已连接 ") + std::to_wstring(connected) + i18n::text(L" profiles", L" 个配置文件");
         if (synchronizing) summary += L" · " + std::to_wstring(synchronizing) + i18n::text(L" syncing", L" 个同步中");
+        if (const auto count = connection_overview_.reload_count()) summary += L" · " + std::to_wstring(count) + i18n::text(L" needs reload", L" 个需重载扩展");
         if (profiles.size() > connected + synchronizing)
             summary += L" · " + std::to_wstring(profiles.size() - connected - synchronizing) + i18n::text(L" disconnected", L" 个未连接");
         summary = (connections_expanded_ ? L"▾ " : L"▸ ") + summary + L"   F2";
@@ -989,6 +1024,7 @@ private:
         auto connections = index_.connections();
         for (auto& connection : connections) connection.executable_path = pipe_.executable_path(connection.connection_id);
         connection_overview_.update(connections);
+        if (guide_) guide_->update(connection_overview_);
         const auto& profiles = connection_overview_.profiles();
         update_connection_summary();
         ShowWindow(connection_hint_, connections_expanded_ && profiles.empty() ? SW_SHOW : SW_HIDE);
@@ -999,7 +1035,7 @@ private:
             std::wstring name = profile.name();
             LVITEMW item{LVIF_TEXT, static_cast<int>(i), 0, 0, 0, name.data(), 0, 0, 0};
             ListView_InsertItem(connection_list_, &item);
-            const wchar_t* state = profile.state == ProfileConnectionState::connected ? i18n::text(L"Connected", L"已连接")
+            const wchar_t* state = profile.state == ProfileConnectionState::connected ? profile.connected_label()
                 : profile.state == ProfileConnectionState::synchronizing ? i18n::text(L"Syncing", L"正在同步") : i18n::text(L"Disconnected", L"未连接");
             ListView_SetItemText(connection_list_, static_cast<int>(i), 1, const_cast<LPWSTR>(state));
             std::wstring tabs = profile.state == ProfileConnectionState::connected ? std::to_wstring(profile.tab_count) : L"—";
@@ -1113,6 +1149,11 @@ private:
                 const Json message = Json::parse(text);
                 const auto* type = message.find("type");
                 if (type && type->is_string() && type->as_string() == "hello") {
+                    const auto* version = message.find("extensionVersion");
+                    if (!version || !version->is_string() || is_extension_outdated(utf8_to_wide(version->as_string()))) {
+                        saw_old_extension_ = true;
+                        if (!guide_ && guide_state_ && guide_state_->needed(true)) show_guide();
+                    }
                     // Resolve on the UI thread so a delayed hello always gets
                     // the newest saved preference, including after reconnect.
                     if (!pipe_.send(id, language_settings_message(i18n::current_preference, i18n::current_language.load())))
@@ -1140,6 +1181,7 @@ private:
         history_mailbox_->begin(nullptr);
         icon_cache_.stop();
         KillTimer(window_, UPDATE_TIMER); KillTimer(window_, STARTUP_TIMER);
+        guide_.reset();
         update_window_.reset();
         if (updater_) { updater_->stop(); updater_.reset(); }
         hotkey_window_.reset();
@@ -1190,9 +1232,6 @@ int run_desktop(bool open_setup) {
         if (!extension_bundle::sync_adjacent(std::filesystem::path(image).parent_path(), adjacent_changed, extension_error))
             startup_warnings.push_back(i18n::text(L"Could not update adjacent browser extension files: ", L"无法更新程序旁的浏览器扩展文件：") + extension_error);
     }
-    if (extension_changed || adjacent_changed) startup_warnings.push_back(i18n::text(
-        L"Extension files were updated. Reload the Glint extension in each connected browser profile to use the new extension code.",
-        L"扩展文件已更新。请在每个已连接浏览器配置文件的扩展管理页重新加载 Glint 扩展，使新版扩展生效。"));
     // Preserve each already registered browser's explicit origins while moving
     // its native host to the versioned bridge copy. No unconfigured browser is
     // registered by ordinary desktop startup.

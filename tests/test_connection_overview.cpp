@@ -38,6 +38,10 @@ void test_connection_lifecycle() {
     require(overview.connected_count() == 1 && overview.profiles()[0].tab_count == 12,
             "A snapshot must make the profile connected and show its tab count");
     require(overview.name_for(1) == L"chrome-工作", "Search rows must use the same profile name");
+    require(overview.reload_count() == 1, "Missing hello version needs reload");
+    live[0].extension_version = glint::kBundledExtensionVersion;
+    overview.update(live);
+    require(overview.reload_count() == 0, "Fresh hello clears reload warning");
 
     overview.update({});
     require(overview.profiles().size() == 1 && overview.connected_count() == 0,

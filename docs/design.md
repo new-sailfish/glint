@@ -1,5 +1,7 @@
 # Glint v0.1 design
 
+The extension upgrade guide tracks two independent milestones: an ordered guide number and an acknowledged bundled extension version. The modeless window aggregates unread entries; each profile’s live hello reports the worker actually running. Closing the guide acknowledges it, but shutting down the application does not. New installations without registered browsers skip upgrade notices. State is atomically replaced in `%LOCALAPPDATA%\Glint\cache\upgrade-guides.json`, never in the registry.
+
 Glint is a resident Windows x64 application distributed as one executable.
 Its update controller checks the official GitHub Release feed asynchronously,
 validates version-pinned EXE bytes against the release manifest, and keeps the

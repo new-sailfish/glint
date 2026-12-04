@@ -46,6 +46,9 @@ if(WIN32)
     src/hotkey.cpp
     src/hotkey_window.cpp
     src/update_window.cpp
+    src/upgrade_window.cpp
+    src/upgrade_window.rc
+    src/upgrade_guide.cpp
     src/win_common.cpp
     src/pipe_server.cpp
     src/native_host.cpp
@@ -138,6 +141,19 @@ if(GLINT_BUILD_TESTS)
   add_test(NAME glint_connection_overview COMMAND glint_connection_overview_tests)
 
   if(WIN32)
+    foreach(component IN ITEMS guide window)
+      add_executable(glint_upgrade_${component}_tests tests/test_upgrade_${component}.cpp src/upgrade_guide.cpp)
+      target_include_directories(glint_upgrade_${component}_tests PRIVATE src)
+      target_link_libraries(glint_upgrade_${component}_tests PRIVATE glint_core)
+      target_compile_definitions(glint_upgrade_${component}_tests PRIVATE UNICODE _UNICODE NOMINMAX)
+      target_compile_options(glint_upgrade_${component}_tests PRIVATE /utf-8 /UNDEBUG)
+      set_property(TARGET glint_upgrade_${component}_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endforeach()
+    add_test(NAME glint_upgrade_guide COMMAND glint_upgrade_guide_tests)
+    add_test(NAME glint_upgrade_window COMMAND glint_upgrade_window_tests)
+    target_sources(glint_upgrade_window_tests PRIVATE src/upgrade_window.cpp src/upgrade_window.rc src/browser_launch.cpp)
+    target_link_libraries(glint_upgrade_window_tests PRIVATE user32 gdi32 comctl32 shell32 advapi32)
+    set_tests_properties(glint_upgrade_window PROPERTIES LABELS desktop)
     foreach(component IN ITEMS schedule feed install controller window)
       add_executable(glint_update_${component}_tests tests/test_update_${component}.cpp)
       target_link_libraries(glint_update_${component}_tests PRIVATE glint_update user32 comctl32 gdi32)

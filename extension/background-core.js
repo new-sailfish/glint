@@ -7,6 +7,7 @@
   'use strict';
 
   const VERSION = 1;
+  const EXTENSION_VERSION = '0.1.7';
   const DEFAULT_HOST = 'com.glint.host';
   const MIN_RECONNECT_MS = 500;
   const MAX_RECONNECT_MS = 30000;
@@ -37,6 +38,7 @@
       connected: 'Connected to Glint',
       connectedDetail: 'Return to Glint and search for tabs from this browser to confirm that synchronization is working.',
       reload: 'Reload the extension',
+      updateDetail: 'Open the {browser} extensions page and click Reload on the Glint card to use the updated extension.',
       reloadDetail: 'The status panel and background service versions do not match, so Glint’s connection cannot be confirmed. Find Glint on the {browser} extensions page, select “Reload”, then reopen this panel.',
       noBridge: 'Bridge connection not established',
       missingHost: 'The browser cannot find the Glint native messaging host. Return to Glint’s connection confirmation page, select “Connection help”, paste the extension ID below and save it, then retry here. If the error persists, check that you are using the same Windows user and that your browser allows Native Messaging registrations for the current user.',
@@ -71,6 +73,7 @@
       waiting: 'Glint 未运行，等待自动连接', waitingDetail: '启动 Glint 后会自动连接并同步标签页，无需重新加载扩展。',
       connected: '已连接 Glint', connectedDetail: '请回到 Glint，确认能搜索到当前浏览器的标签页，以验证同步结果。',
       reload: '扩展需要重新加载',
+      updateDetail: '请在 {browser} 扩展管理页点击 Glint 卡片上的“重新加载”，以启用新版扩展。',
       reloadDetail: '状态面板与后台版本不一致，暂时无法确认 Glint 的连接状态。请在 {browser} 扩展管理页找到 Glint，点击“重新加载”，再打开此面板。',
       noBridge: '尚未建立桥接通道',
       missingHost: '浏览器找不到 Glint 本机通信桥。请返回 Glint 的确认连接页，点击“连接遇到问题”，粘贴下方扩展 ID 并保存，再回到此页重试。若仍出现同一错误，请检查是否使用同一 Windows 用户，以及浏览器是否允许当前用户的 Native Messaging 注册。',
@@ -164,6 +167,7 @@
       const opts = options || {};
       this.api = opts.api || globalThis.chrome || globalThis.browser;
       this.hostName = opts.hostName || DEFAULT_HOST;
+      this.extensionVersion = opts.extensionVersion || EXTENSION_VERSION;
       this.browser = opts.browser || browserNameFromUserAgent(globalThis.navigator && globalThis.navigator.userAgent);
       this.profileId = opts.profileId || makeProfileId();
       this.profileLabel = opts.profileLabel || '';
@@ -349,6 +353,7 @@
 
     sendHello() {
       const hello = {type: 'hello', sessionId: this.sessionId, browser: this.browser, profileId: this.profileId};
+      hello.extensionVersion = this.extensionVersion;
       if (this.profileLabel) hello.profileLabel = this.profileLabel;
       return this.send(hello);
     }
@@ -433,6 +438,7 @@
       this.pendingRemovals.clear();
       this.desktopConnected = connected;
       this.desktopGeneration = generation;
+      this.reloadRequired = false;
       this.syncing = false;
       this.syncEpoch = null;
       this.pendingEvents = [];
@@ -442,6 +448,18 @@
       if (!message || (message.version !== undefined && message.version !== VERSION)) return;
       if (message.type === 'language_settings') {
         if (message.version !== VERSION || !this.desktopConnected || !validDesktopLanguage(message)) return;
+        const triplet = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+        const expected = triplet.exec(message.expectedExtensionVersion);
+        const actual = triplet.exec(this.extensionVersion);
+        this.reloadRequired = false;
+        if (expected && actual) {
+          for (let part = 1; part <= 3; part++) {
+            if (expected[part] === actual[part]) continue;
+            this.reloadRequired = expected[part].length === actual[part].length
+              ? expected[part] > actual[part] : expected[part].length > actual[part].length;
+            break;
+          }
+        }
         const settings = {preference: message.preference, language: message.language};
         this.language = settings.language;
         if (this.onLanguageChanged) {
@@ -540,7 +558,7 @@
     }
   }
 
-  return {VERSION, DEFAULT_HOST, TabBridge, normalizeTab, makeProfileId, browserNameFromUserAgent, loadIdentity,
+  return {VERSION, EXTENSION_VERSION, DEFAULT_HOST, TabBridge, normalizeTab, makeProfileId, browserNameFromUserAgent, loadIdentity,
     messages, normalizeLanguagePreference, resolveLanguage, validDesktopLanguage, systemLanguage, translate};
 });
 

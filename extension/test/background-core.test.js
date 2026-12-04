@@ -256,6 +256,10 @@ test('only validated language settings from a connected desktop can change exten
   await bridge.handleMessage(valid);
   assert.equal(bridge.language, 'zh-CN');
   assert.deepEqual(changes, [{preference: 'system', language: 'zh-CN'}]);
+  for (const [expectedExtensionVersion, reload] of [['0.1.10', true], ['0.1.7', false], ['0.1.6', false]]) {
+    await bridge.handleMessage({...valid, expectedExtensionVersion});
+    assert.equal(bridge.reloadRequired, reload);
+  }
   bridge.setDesktopState(false);
   await bridge.handleMessage({...valid, preference: 'en', language: 'en'});
   assert.equal(bridge.language, 'zh-CN', 'offline native frames must be ignored');

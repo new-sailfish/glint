@@ -15,7 +15,7 @@ $failures = [Collections.Generic.List[string]]::new()
 $passed = 0
 $caseNumber = 0
 $ctestNames = @(
-  'glint_tab_history',
+  'glint_tab_history', 'glint_upgrade_window', 'glint_upgrade_guide',
   'glint_core', 'glint_setup_progress', 'glint_desktop_targets', 'glint_process_icons', 'glint_connection_overview', 'glint_language',
   'glint_search_navigation', 'glint_search_caption', 'glint_search_window', 'glint_hotkey', 'glint_hotkey_window',
   'glint_pipe_server', 'glint_foreground_permission', 'glint_native_host',
@@ -231,6 +231,8 @@ try {
     Assert-Tests $result 'CTest' @('glint_core', 'glint_desktop_targets', 'glint_bridge_installation', 'glint_hotkey_window', 'glint_setup_window', 'glint_search_caption', 'glint_search_window')
   }
   Test-Case 'setup progress and overview headers select their compiled consumers' {
+    $result = Invoke-Selector @{ List = $true; Files = @('src/upgrade_guide.hpp') }
+    Assert-Tests $result 'CTest' @('glint_core', 'glint_desktop_targets', 'glint_bridge_installation', 'glint_upgrade_guide', 'glint_upgrade_window')
     $result = Invoke-Selector @{ List = $true; Files = @('src/connection_overview.hpp') }
     Assert-Tests $result 'CTest' @('glint_core', 'glint_desktop_targets', 'glint_bridge_installation', 'glint_connection_overview', 'glint_setup_progress', 'glint_setup_window')
     $result = Invoke-Selector @{ List = $true; Files = @('src/setup_progress.hpp') }

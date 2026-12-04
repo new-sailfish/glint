@@ -305,10 +305,11 @@ bundled files. Keep an existing stable extension path, including
 `dist\browser-extension` if that is where your browser already loads it.
 
 Desktop product versions and browser extension versions are independent. The
-following notes refer to **extension versions**:
+following notes refer to **extension versions**. Closing the guide marks all displayed notes as read; exiting Glint leaves them unread. Uninstalling and removing `%LOCALAPPDATA%\Glint` also removes `cache\upgrade-guides.json`.
 
 | Upgrade | Required action and relevant change |
 | --- | --- |
+| 0.1.7 | Restore closed pages from search. Open **Extension update guide** in the tray, choose Chrome or Edge, press Ctrl+L, Ctrl+V, Enter, then click **Reload** on the existing Glint card. Repeat in each profile and check its live status. |
 | 0.1.6 | Reload each existing card for the unified icon and refreshed status panel. The ID and existing path stay unchanged. |
 | 0.1.5 | Reload each card for the activation handoff fix, which checks stable focus and retries briefly if focus is lost. |
 | 0.1.4 | Reload each card for desktop-confirmed status. A stale worker may show **Reload the extension**. Later desktop restarts reconnect automatically. |

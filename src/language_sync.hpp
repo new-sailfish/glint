@@ -11,7 +11,7 @@ namespace glint {
 inline std::string language_settings_message(i18n::Preference preference, i18n::Language language) {
     const auto* preference_name = preference == i18n::Preference::English ? "en"
         : preference == i18n::Preference::Chinese ? "zh-CN" : "system";
-    return Json(Json::Object{{"type", "language_settings"}, {"version", static_cast<int>(kProtocolVersion)},
+    return Json(Json::Object{{"type", "language_settings"}, {"expectedExtensionVersion", wide_to_utf8(kBundledExtensionVersion)}, {"version", static_cast<int>(kProtocolVersion)},
         {"preference", preference_name}, {"language", language == i18n::Language::Chinese ? "zh-CN" : "en"}}).dump();
 }
 

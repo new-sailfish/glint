@@ -26,6 +26,9 @@ struct ProfileConnection {
     ConnectionId current_connection_id = 0;
     std::wstring executable_path;
 
+    std::wstring extension_version;
+    bool needs_reload() const { return state == ProfileConnectionState::connected && is_extension_outdated(extension_version); }
+    const wchar_t* connected_label() const { return needs_reload() ? i18n::text(L"Connected (reload extension)", L"已连接（需重载扩展）") : i18n::text(L"Connected", L"已连接"); }
     std::wstring name() const {
         return (browser.empty() ? std::wstring(i18n::text(L"Browser", L"浏览器")) : browser) + L"-" + (profile_label.empty()
             ? i18n::text(L"Profile ", L"配置 ") + std::to_wstring(unnamed_number) : profile_label);
@@ -74,6 +77,7 @@ public:
             if (!choose) continue;
             profile.current_connection_id = connection.connection_id;
             profile.profile_label = connection.profile_label;
+            profile.extension_version = connection.extension_version;
             if (!connection.executable_path.empty()) profile.executable_path = connection.executable_path;
             profile.state = connection.synchronized
                 ? ProfileConnectionState::connected : ProfileConnectionState::synchronizing;
@@ -81,6 +85,7 @@ public:
         }
     }
     const std::vector<ProfileConnection>& profiles() const { return profiles_; }
+    std::size_t reload_count() const { return std::count_if(profiles_.begin(), profiles_.end(), [](const auto& profile) { return profile.needs_reload(); }); }
     std::size_t connected_count() const {
         return static_cast<std::size_t>(std::count_if(profiles_.begin(), profiles_.end(), [](const auto& profile) {
             return profile.state == ProfileConnectionState::connected;

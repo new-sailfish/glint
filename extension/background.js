@@ -74,6 +74,7 @@ if (api && api.runtime) {
         if (message.type === 'glint_retry_connection') await bridge.retryConnect();
         if (sendResponse) sendResponse({ok: true, portOpen: bridge.connected,
           desktopConnected: bridge.desktopConnected,
+          ...(bridge.reloadRequired ? {reloadRequired: true} : {}),
           connecting: bridge.connecting, browser: bridge.browser,
           language: currentLanguage, languageRevision, languageSession,
           error: bridge.lastErrorCode === 'native_closed'

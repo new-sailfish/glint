@@ -1,5 +1,7 @@
 # Development and release guide
 
+For an extension release, update the manifest, the worker’s `EXTENSION_VERSION`, and `kBundledExtensionVersion` together. Add upgrade notes to `kUpgradeGuides` with a new integer version; do not renumber published entries. `glint_extension_bundle` checks version agreement, `glint_upgrade_guide` tests the cache using a temporary directory, and `glint_upgrade_window` exercises the modeless desktop UI.
+
 [English overview](../README.md) · [中文概览](../README.zh-CN.md) · [User guide](user-guide.md)
 
 Glint is a C++20 Windows application with a shared Chrome/Edge Manifest V3

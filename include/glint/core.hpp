@@ -142,6 +142,9 @@ struct Tab {
     bool operator==(const Tab&) const = default;
 };
 
+inline constexpr wchar_t kBundledExtensionVersion[] = L"0.1.7";
+bool is_extension_outdated(std::wstring_view version);
+
 struct ConnectionInfo {
     ConnectionId connection_id = 0;
     std::string session_id;
@@ -151,6 +154,7 @@ struct ConnectionInfo {
     bool synchronized = false;
     std::size_t tab_count = 0;
     std::wstring executable_path;
+    std::wstring extension_version;
 };
 
 // Owns in-memory data only. apply/search/disconnect are thread-safe. A hello

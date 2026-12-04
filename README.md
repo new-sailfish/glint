@@ -92,7 +92,7 @@ Glint checks for newer versions and downloads them in the background. Use
 **Software updates** in the tray menu to view progress or disable automatic
 downloads. Choose **Restart and update** when ready; ordinary exit does not
 install an update. Reload the browser extension when prompted after its files
-change. See the [update guide](docs/user-guide.md#updates-and-older-installations).
+change. For extension 0.1.7, open **Extension update guide** from the tray to see which profiles still need a reload. Each browser button opens a window and copies its extensions-page address. See the [update guide](docs/user-guide.md#updates-and-older-installations).
 
 ### Connect each browser profile
 

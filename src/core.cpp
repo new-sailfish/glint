@@ -14,6 +14,22 @@
 #include <cwctype>
 
 namespace glint {
+bool is_extension_outdated(std::wstring_view version) {
+    std::wstring_view expected(kBundledExtensionVersion);
+    int comparison = 0;
+    for (int part = 0; part < 3; ++part) {
+        const auto end = version.find(L'.');
+        if ((part == 2) != (end == version.npos)) return true;
+        const auto value = version.substr(0, end);
+        if (value.empty() || value.find_first_not_of(L"0123456789") != value.npos ||
+            (value.size() > 1 && value.front() == L'0')) return true;
+        const auto boundary = expected.find(L'.');
+        const auto target = expected.substr(0, boundary);
+        if (!comparison) comparison = value.size() == target.size() ? value.compare(target) : value.size() < target.size() ? -1 : 1;
+        if (part < 2) { version.remove_prefix(end + 1); expected.remove_prefix(boundary + 1); }
+    }
+    return comparison < 0;
+}
 namespace {
 
 [[noreturn]] void fail(const char* message) { throw ProtocolError(message); }
@@ -453,6 +469,7 @@ bool TabIndex::apply(ConnectionId connection_id, const Json& message, std::optio
             state.info.profile_id = string_field(message, "profileId");
             state.info.browser = utf8_to_wide(string_field(message, "browser"));
             state.info.profile_label = utf8_to_wide(string_field(message, "profileLabel", false));
+            state.info.extension_version = utf8_to_wide(string_field(message, "extensionVersion", false));
             states_[connection_id] = std::move(state);
             return true;
         } catch (const ProtocolError&) { return false; }

@@ -1,4 +1,5 @@
 #include "extension_bundle.hpp"
+#include "glint/core.hpp"
 
 #include <windows.h>
 #include <winioctl.h>
@@ -415,6 +416,9 @@ void extraction_writes_stable_bundle() {
 
     const auto manifest = directory / L"manifest.json";
     const auto original = read_file(manifest);
+    const auto version = glint::wide_to_utf8(glint::kBundledExtensionVersion);
+    require(glint::Json::parse(original).at("version").as_string() == version, "manifest matches desktop");
+    require(read_file(directory / L"background-core.js").find("const EXTENSION_VERSION = '" + version + "';") != std::string::npos, "worker matches desktop");
     {
         std::ofstream output(manifest, std::ios::binary | std::ios::trunc);
         output << "changed";

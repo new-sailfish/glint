@@ -69,7 +69,7 @@
   function renderConnection(response) {
     connectionResponse = response || {};
     const portOpen = Boolean(response && response.ok && response.portOpen);
-    const desktopConnected = portOpen && response.desktopConnected === true;
+    const desktopConnected = portOpen && response.desktopConnected === true && !response.reloadRequired;
     setConnectionState(desktopConnected ? 'connected' : portOpen && response.desktopConnected === false ? 'waiting' : 'error');
     elements['status-dot'].classList.toggle('good', desktopConnected);
     if (portOpen && response.desktopConnected === false) {
@@ -80,7 +80,7 @@
       elements['connection-detail'].textContent = t('connectedDetail');
     } else if (portOpen) {
       elements['connection-status'].textContent = t('reload');
-      elements['connection-detail'].textContent = t('reloadDetail', {browser: edge ? 'Edge' : 'Chrome'});
+      elements['connection-detail'].textContent = t(response.reloadRequired ? 'updateDetail' : 'reloadDetail', {browser: edge ? 'Edge' : 'Chrome'});
     } else {
       elements['connection-status'].textContent = t('noBridge');
       const errorKey = response && ({native_closed: 'nativeClosed', bridge_unavailable: 'bridgeUnavailable'})[response.errorCode];

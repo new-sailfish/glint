@@ -166,7 +166,7 @@ test('browser startup reconnects without requiring a status page', async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(app.nativeStarts, 1, 'startup must reuse the existing native connection');
   assert.equal(app.optionsOpened, 0);
-  assert.ok(app.messages.some(message => message.type === 'hello'));
+  assert.equal(app.messages.find(message => message.type === 'hello').extensionVersion, require('../manifest.json').version);
   assert.ok(app.messages.some(message => message.type === 'snapshot'));
 });
 

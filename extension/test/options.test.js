@@ -181,6 +181,12 @@ test('only a confirmed desktop connection is green and still asks for tab synchr
   assert.doesNotMatch(page.element('connection-detail').textContent, /标签页已同步|搜索已就绪/);
 });
 
+test('a newer desktop extension version requests a reload even when connected', async () => {
+  const page = await optionsPage({ok: true, portOpen: true, desktopConnected: true, reloadRequired: true});
+  assert.equal(page.element('connection-status').textContent, '扩展需要重新加载');
+  assert.equal(page.element('status-dot').classList.contains('good'), false);
+});
+
 test('a legacy or malformed worker status is not green and explains reloading the extension', async () => {
   for (const desktopConnected of [undefined, null, 'true', 1]) {
     const response = {ok: true, portOpen: true};
