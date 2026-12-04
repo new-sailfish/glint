@@ -635,9 +635,9 @@ private:
             if (!contrast && !results && draw.iSubItem == 1) {
                 const auto& profiles = connection_overview_.profiles();
                 if (item >= 0 && static_cast<std::size_t>(item) < profiles.size()) {
-                    const auto state = profiles[static_cast<std::size_t>(item)].state;
-                    draw.clrText = state == ProfileConnectionState::connected ? ui::success() :
-                        state == ProfileConnectionState::synchronizing ? ui::warning() : ui::muted();
+                    const auto& profile = profiles[static_cast<std::size_t>(item)];
+                    if (profile.needs_reload() || profile.state == ProfileConnectionState::synchronizing) draw.clrText = ui::warning();
+                    else draw.clrText = profile.state == ProfileConnectionState::connected ? ui::success() : ui::muted();
                 }
             }
             const HWND list = draw.nmcd.hdr.hwndFrom;
