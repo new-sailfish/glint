@@ -15,6 +15,7 @@ $failures = [Collections.Generic.List[string]]::new()
 $passed = 0
 $caseNumber = 0
 $ctestNames = @(
+  'glint_tab_history',
   'glint_core', 'glint_setup_progress', 'glint_desktop_targets', 'glint_process_icons', 'glint_connection_overview', 'glint_language',
   'glint_search_navigation', 'glint_search_caption', 'glint_search_window', 'glint_hotkey', 'glint_hotkey_window',
   'glint_pipe_server', 'glint_foreground_permission', 'glint_native_host',
@@ -360,6 +361,10 @@ try {
     $result = Invoke-Selector @{ List = $true }
     Assert-Success $result
     Assert-Contains $result.Output 'maps src/hotkey.cpp'
+  }
+  Test-Case 'history changes select persistence and UI coverage' {
+    $result = Invoke-Selector @{ List = $true; Files = @('third_party/sqlite/sqlite3.c', 'src/tab_history_storage.hpp') }
+    Assert-Tests $result 'CTest' @('glint_core', 'glint_desktop_targets', 'glint_bridge_installation', 'glint_tab_history', 'glint_search_window')
   }
   Test-Case 'TEST_BASE chooses an explicit comparison ref' {
     $null = Invoke-FixtureGit @('checkout', '-qb', 'feature')

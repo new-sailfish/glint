@@ -3,6 +3,7 @@
 #include "glint/core.hpp"
 #include "ui_theme.hpp"
 #include "process_icons.hpp"
+#include "language.hpp"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -11,6 +12,35 @@
 #include <string>
 
 namespace glint {
+
+enum class SearchCardKind { Open, Closed };
+
+struct SearchCardColors {
+    COLORREF background;
+    COLORREF foreground;
+    COLORREF border;
+};
+
+inline const wchar_t* search_card_closed_label() {
+    return i18n::text(L"Closed", L"已关闭");
+}
+
+inline std::wstring search_card_label(SearchCardKind kind, std::wstring_view source) {
+    if (kind == SearchCardKind::Open) return std::wstring(source);
+    std::wstring label = search_card_closed_label();
+    if (!source.empty()) label.append(L" · ").append(source);
+    return label;
+}
+
+inline SearchCardColors search_card_colors(SearchCardKind kind, bool high_contrast, bool selected) {
+    if (high_contrast) return {
+        GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW),
+        GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT),
+        GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)};
+    if (selected) return {ui::wash(), ui::ink(), ui::accent()};
+    if (kind == SearchCardKind::Closed) return {ui::background(), ui::ink(), ui::muted()};
+    return {ui::surface(), ui::ink(), ui::line()};
+}
 
 inline void draw_application_icon(icons::Icon icon, HDC dc, int x, int y, int size) {
     if (icons::draw_icon(icon, dc, x, y, size)) return;
@@ -47,9 +77,10 @@ inline LRESULT draw_search_card(NMLVCUSTOMDRAW& draw, const Tab& tab,
     const int item = static_cast<int>(draw.nmcd.dwItemSpec);
     const bool selected = (ListView_GetItemState(list, item, LVIS_SELECTED) & LVIS_SELECTED) != 0;
     const bool contrast = ui::high_contrast();
-    const COLORREF background = contrast ? GetSysColor(selected ? COLOR_HIGHLIGHT : COLOR_WINDOW)
-        : selected ? ui::wash() : ui::surface();
-    const COLORREF ink = contrast ? GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT) : ui::ink();
+    const auto kind = tab.key.source == TabSource::History ? SearchCardKind::Closed : SearchCardKind::Open;
+    const auto colors = search_card_colors(kind, contrast, selected);
+    const COLORREF background = colors.background;
+    const COLORREF ink = colors.foreground;
     const COLORREF muted = contrast ? ink : ui::muted();
     RECT bounds{};
     ListView_GetItemRect(list, item, &bounds, LVIR_BOUNDS);
@@ -60,7 +91,7 @@ inline LRESULT draw_search_card(NMLVCUSTOMDRAW& draw, const Tab& tab,
     InflateRect(&bounds, -px(4), -px(4));
     HBRUSH brush = CreateSolidBrush(background);
     HPEN pen = CreatePen(PS_SOLID, (std::max)(1, px(selected ? 2 : 1)),
-        contrast ? ink : selected ? ui::accent() : ui::line());
+        colors.border);
     SelectObject(dc, brush); SelectObject(dc, pen);
     RoundRect(dc, bounds.left, bounds.top, bounds.right, bounds.bottom, px(9), px(9));
     SetBkMode(dc, TRANSPARENT);
@@ -70,7 +101,8 @@ inline LRESULT draw_search_card(NMLVCUSTOMDRAW& draw, const Tab& tab,
     RECT label = content; label.bottom = label.top + px(18); label.right -= px(26);
     draw_application_icon(icon, dc, label.left, label.top + px(1), px(16));
     label.left += px(22);
-    DrawTextW(dc, source.data(), static_cast<int>(source.size()), &label,
+    const auto label_text = search_card_label(kind, source);
+    DrawTextW(dc, label_text.c_str(), static_cast<int>(label_text.size()), &label,
         DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
     if (selected) {
         RECT marker = content; marker.left = marker.right - px(22); marker.bottom = marker.top + px(18);

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
@@ -283,6 +284,7 @@ Tab parse_tab(const Json& item, ConnectionId id, const ConnectionInfo& info) {
     tab.profile_label = info.profile_label;
     tab.active = bool_field(item, "active");
     tab.pinned = bool_field(item, "pinned");
+    if (field(item, "incognito")) tab.incognito = bool_field(item, "incognito");
     // Recency is owned by Glint and confirmed only after a successful result
     // activation. Validate the additive field for protocol compatibility, but
     // never import browser-provided timestamps into the recent-card history.
@@ -290,6 +292,19 @@ Tab parse_tab(const Json& item, ConnectionId id, const ConnectionInfo& info) {
     if (reported_access < 0) fail("lastAccessed must be nonnegative");
     tab.last_accessed = 0;
     return tab;
+}
+
+bool can_archive(const Tab& tab) {
+    if (tab.incognito != false) return false;
+    const std::wstring_view url = tab.url;
+    const auto scheme = lower(url.substr(0, 8));
+    const auto prefix_size = scheme.starts_with(L"https://") ? 8 : scheme.starts_with(L"http://") ? 7 : 0;
+    if (!prefix_size || std::ranges::any_of(url, [](wchar_t value) {
+        return value <= L' ' || value == 127 || value == L'\\' || std::iswspace(value);
+    })) return false;
+    const auto remainder = url.substr(prefix_size);
+    const auto authority = remainder.substr(0, remainder.find_first_of(L"/?#"));
+    return !authority.empty() && authority.find(L'@') == std::wstring_view::npos;
 }
 
 } // namespace
@@ -420,7 +435,8 @@ std::vector<std::uint8_t> encode_frame(std::string_view utf8_json, std::size_t m
     return out;
 }
 
-bool TabIndex::apply(ConnectionId connection_id, const Json& message) {
+bool TabIndex::apply(ConnectionId connection_id, const Json& message, std::optional<Tab>* closed) {
+    if (closed) closed->reset();
     if (connection_id == 0 || !message.is_object()) return false;
     const auto* type_json = field(message, "type");
     if (!type_json || !type_json->is_string()) return false;
@@ -475,6 +491,22 @@ bool TabIndex::apply(ConnectionId connection_id, const Json& message) {
         }
         if (type == "remove") {
             const auto tab_id = integer_field(message, "tabId");
+            const auto existing = state.tabs.find(tab_id);
+            const auto reason = string_field(message, "reason", false);
+            const bool is_close = reason == "closed" || reason == "window_closed";
+            if (closed && is_close && existing != state.tabs.end() && can_archive(existing->second)) {
+                const auto& live = existing->second;
+                Tab archived;
+                archived.key = {0, 0, TabSource::History, history_url_key(live.url)};
+                archived.title = live.title;
+                archived.url = live.url;
+                archived.browser = live.browser;
+                archived.profile_label = live.profile_label;
+                archived.closed_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count();
+                archived.close_count = 1;
+                *closed = std::move(archived);
+            }
             std::erase_if(state.activations, [tab_id](const auto& pending) {
                 return pending.second.tab_id == tab_id;
             });

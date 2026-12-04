@@ -149,6 +149,77 @@ void launch_errors_and_success_are_reported() {
     require(error.empty(), "successful launch clears stale errors");
 }
 
+void history_launch_validates_browser_and_address_and_quotes_new_window() {
+    SearchFixture fixture;
+    const std::filesystem::path executable = L"D:\\Browser with spaces\\chrome.exe";
+    fixture.registry[{RegistryHive::CurrentUser, RegistryView::View64, L"chrome.exe"}] = executable.wstring();
+    fixture.files = {executable};
+    std::wstring error = L"stale";
+    bool launched = false;
+    require(!detail::open_history(L"firefox", L"https://example.test", error, fixture.sources(),
+        [&](const auto&, const auto&) { launched = true; return std::uint32_t{0}; }), "reject unrecognized browser");
+    require(!launched && !error.empty(), "invalid browser never launches");
+    for (const auto url : {L"javascript:alert(1)", L"file:///C:/secret", L"https://example.test/\" --incognito", L"https:///path",
+            L"https://user:password@example.test/", L"https://@example.test", L"https://host%40example.test",
+            L"https://a..test", L"https://-bad.test", L"https://999.1.2.3", L"https://[123::zz]/",
+            L"https://[::1", L"https://[::1]bad", L"https://:443", L"https://host:", L"https://host:-1",
+            L"https://host:65536", L"https://host:80:90", L"https://host:bad"}) {
+        error.clear();
+        require(!detail::open_history(L"chrome", url, error, fixture.sources(),
+            [&](const auto&, const auto&) { launched = true; return std::uint32_t{0}; }), "reject unsafe or malformed history URL");
+        require(!launched && !error.empty(), "unsafe URL never launches");
+    }
+    error = L"stale";
+    for (const std::wstring url : {L"https://example.test/a?q=some%20value#part", L"https://[::1]:65535/?user=@local",
+            L"http://127.0.0.1:80", L"https://例子.测试/path"}) {
+    require(detail::open_history(L"chrome", url, error, fixture.sources(),
+        [&](const auto& path, const auto& command) {
+            require(path == executable, "history launch uses selected browser executable");
+            int count = 0;
+            auto arguments = CommandLineToArgvW(command.c_str(), &count);
+            const bool valid = arguments && count == 4 && arguments[0] == executable.wstring() &&
+                std::wstring_view(arguments[1]) == L"--new-window" && std::wstring_view(arguments[2]) == L"--" &&
+                std::wstring_view(arguments[3]) == url;
+            if (arguments) LocalFree(arguments);
+            require(valid, "history URL remains one safely parsed new-window argument");
+            return std::uint32_t{0};
+        }), "launch valid history URL");
+    require(error.empty(), "successful history launch clears errors");
+    }
+}
+
+void history_falls_back_only_when_original_is_missing() {
+    for (const bool original_chrome : {false, true}) {
+        SearchFixture fixture;
+        const auto original = original_chrome ? L"chrome" : L"edge";
+        const auto fallback = original_chrome ? L"msedge.exe" : L"chrome.exe";
+        const auto original_file = original_chrome ? L"chrome.exe" : L"msedge.exe";
+        const auto root = std::filesystem::path(L"D:\\Browsers");
+        const auto path = root / fallback;
+        fixture.registry[{RegistryHive::CurrentUser, RegistryView::View64, fallback}] = path.wstring();
+        fixture.registry[{RegistryHive::CurrentUser, RegistryView::View64, original_file}] = (root / original_file).wstring();
+        std::wstring error;
+        int calls = 0;
+        const auto launch = [&](const auto& actual, const auto&) {
+            ++calls;
+            require(actual == path, "fallback uses the verified supported browser");
+            return std::uint32_t{0};
+        };
+        require(!detail::open_history(original, L"http://test.example", error, fixture.sources(), launch) && calls == 0,
+            "neither registered file exists: no default browser or shell launch");
+        fixture.files.push_back(path);
+        require(detail::open_history(original, L"http://test.example", error, fixture.sources(), launch) && calls == 1,
+            "stale original installation falls back to the other installed browser");
+        fixture.files.push_back(root / original_file);
+        require(!detail::open_history(original, L"http://test.example", error, fixture.sources(),
+            [&](const auto& actual, const auto&) {
+                ++calls;
+                require(actual == root / original_file, "installed original takes precedence");
+                return std::uint32_t{ERROR_ACCESS_DENIED};
+            }) && calls == 2 && error.find(L"5") != std::wstring::npos, "launch failure does not switch browser");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -161,6 +232,8 @@ int main() {
         command_line_preserves_spaced_executable_and_uses_blank_page();
         missing_browser_returns_manual_url_without_launching();
         launch_errors_and_success_are_reported();
+        history_launch_validates_browser_and_address_and_quotes_new_window();
+        history_falls_back_only_when_original_is_missing();
         std::cout << "browser launch tests passed\n";
         return 0;
     } catch (const std::exception& error) {

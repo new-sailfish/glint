@@ -5,8 +5,8 @@ const { TabBridge, normalizeTab, makeProfileId } = require('../background-core.j
 function fakeApi() {
   const listeners = () => { const f=[]; f.addListener = fn => f.push(fn); return f; };
   const tabs = [
-    {id: 1, windowId: 10, title: 'A', url: 'https://a.test', active: true},
-    {id: 2, windowId: 10, title: 'B', url: 'https://b.test', active: false},
+    {id: 1, windowId: 10, title: 'A', url: 'https://a.test', active: true, incognito: false},
+    {id: 2, windowId: 10, title: 'B', url: 'https://b.test', active: false, incognito: false},
   ];
   const api = {
     tabs: {
@@ -36,6 +36,49 @@ function readyBridge(bridge, port) {
 
 test('normalizeTab keeps metadata and strips unsupported fields', () => {
   assert.deepEqual(normalizeTab({id: 4, windowId: 2, title: '中文', url: 'https://x', active: true, favIconUrl: 'x'}), {tabId:4, windowId:2, title:'中文', url:'https://x', active:true, lastAccessed:0});
+});
+
+test('private tabs are excluded from snapshots and cannot be activated into the live index', async () => {
+  const {api, tabs} = fakeApi();
+  tabs.push({id: 4, windowId: 10, title: 'Private', url: 'https://private.test', incognito: true});
+  const bridge = new TabBridge({api}); const port = portFake();
+  readyBridge(bridge, port); bridge.attachListeners();
+  await bridge.syncSnapshot();
+  assert.deepEqual([...bridge.index.keys()], [1, 2]);
+  assert.equal(port.messages[0].tabs.some(tab => tab.tabId === 4), false);
+  api.tabs.onUpdated.forEach(fn => fn(4));
+  await bridge.eventChain;
+  assert.equal(port.messages.length, 1);
+  await bridge.handleMessage({type: 'activate', requestId: 'private', tabId: 4});
+  assert.equal(port.messages.at(-1).type, 'activate_result');
+  assert.equal(port.messages.at(-1).ok, false);
+  assert.equal(bridge.index.has(4), false);
+  api.tabs.onRemoved.forEach(fn => fn(4, {isWindowClosing: false}));
+  await bridge.eventChain;
+  assert.equal(port.messages.at(-1).reason, 'unclassified');
+});
+
+test('individual and window closes use the same privacy checks', async () => {
+  const {api, tabs} = fakeApi(); const bridge = new TabBridge({api}); const port = portFake();
+  readyBridge(bridge, port); bridge.attachListeners();
+  for (const [url, incognito, info, reason] of [
+    ['HTTPS://a.test/path#section', false, {isWindowClosing: false}, 'closed'],
+    ['http://localhost:3000', false, {isWindowClosing: false}, 'closed'],
+    ['https://a.test', false, {isWindowClosing: true}, 'window_closed'],
+    ['https://a.test', undefined, {isWindowClosing: true}, 'unclassified'],
+    ['file:///secret.txt', false, {isWindowClosing: true}, 'unclassified'],
+    ['https://a.test', false, undefined, 'unclassified'],
+    ['https://a.test', undefined, {isWindowClosing: false}, 'unclassified'],
+    ['file:///secret.txt', false, {isWindowClosing: false}, 'unclassified'],
+    ['https:///host.test', false, {isWindowClosing: false}, 'unclassified'],
+    ['https://user:password@host.test', false, {isWindowClosing: false}, 'unclassified'],
+  ]) {
+    Object.assign(tabs[0], {url, incognito});
+    await bridge.syncSnapshot();
+    api.tabs.onRemoved.forEach(fn => fn(1, info));
+    await bridge.eventChain;
+    assert.deepEqual(port.messages.at(-1), {version: 1, desktopGeneration: 1, type: 'remove', tabId: 1, reason});
+  }
 });
 
 test('normalizeTab keeps valid browser access times and rejects invalid values', () => {
@@ -156,7 +199,7 @@ test('tab removal emits a remove message with the protocol tabId', async () => {
   readyBridge(bridge, port); bridge.attachListeners();
   api.tabs.onRemoved.forEach(fn => fn(2, {windowId: 10, isWindowClosing: false}));
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(port.messages[0], {version:1, desktopGeneration: 1, type:'remove', tabId:2});
+  assert.deepEqual(port.messages[0], {version:1, desktopGeneration: 1, type:'remove', tabId:2, reason:'unclassified'});
 });
 
 test('closing a tab removes it from the live index without reconnecting', async () => {
@@ -168,7 +211,7 @@ test('closing a tab removes it from the live index without reconnecting', async 
   api.tabs.onRemoved.forEach(fn => fn(2, {windowId: 10, isWindowClosing: false}));
   await bridge.eventChain;
   assert.deepEqual([...bridge.index.keys()], [1]);
-  assert.deepEqual(port.messages.at(-1), {version: 1, desktopGeneration: 1, type: 'remove', tabId: 2});
+  assert.deepEqual(port.messages.at(-1), {version: 1, desktopGeneration: 1, type: 'remove', tabId: 2, reason: 'closed'});
 });
 
 test('a close during a snapshot is replayed after its stale query result', async () => {
@@ -215,6 +258,7 @@ test('replaced tabs retire their old ID and closing the replacement leaves no st
   assert.equal(bridge.index.has(1), false, 'the browser retires the old ID without onRemoved');
   assert.equal(bridge.index.get(3).title, 'Replacement');
   assert.deepEqual(port.messages.slice(1).map(message => message.type), ['remove', 'upsert']);
+  assert.equal(port.messages[1].reason, 'replaced');
   tabs.splice(0, 1);
   api.tabs.onRemoved.forEach(fn => fn(3, {windowId: 10, isWindowClosing: false}));
   await bridge.eventChain;
@@ -234,7 +278,7 @@ test('a failed refresh still delivers a close captured during its query', async 
   await assert.rejects(bridge.syncSnapshot(), /query interrupted/);
   await bridge.eventChain;
   assert.deepEqual([...bridge.index.keys()], [1]);
-  assert.deepEqual(port.messages.at(-1), {version: 1, desktopGeneration: 1, type: 'remove', tabId: 2});
+  assert.deepEqual(port.messages.at(-1), {version: 1, desktopGeneration: 1, type: 'remove', tabId: 2, reason: 'closed'});
 });
 test('connect waits for a desktop acknowledgement before sending hello and snapshot', async () => {
   const {api} = fakeApi(); const port = portFake(); api.runtime.connectNative = () => port;

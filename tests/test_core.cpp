@@ -42,8 +42,10 @@ int main() {
         glint::TabIndex index;
         assert(index.apply(11, hello("Chrome", "Default")));
         assert(index.apply(22, hello("Edge", "Work")));
+        auto docs = tab(1, "Docs", "https://example.test/docs#section", true);
+        docs["incognito"] = false;
         assert(index.apply(11, Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", Json::Array{
-            tab(1, "Docs", "https://example.test/docs", true), tab(2, "中文页面", "https://example.test/cn")}}}));
+            docs, tab(2, "中文页面", "https://example.test/cn")}}}));
         assert(index.apply(22, Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", Json::Array{
             tab(1, "Mail", "https://mail.test")}}}));
         assert(index.connection_count() == 2 && index.tab_count() == 3);
@@ -53,10 +55,61 @@ int main() {
         assert(index.search(L"DOC").size() == 1);
         assert(index.search(L"中文").size() == 1);
         assert(index.search(L"").size() == 3);
-        assert(index.apply(11, Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", 1}}));
+        std::optional<glint::Tab> closed;
+        assert(index.apply(11, Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", 1}, {"reason", "closed"}}, &closed));
+        assert(closed && closed->title == L"Docs" && closed->url == L"https://example.test/docs#section");
+        assert(closed->key.source == glint::TabSource::History && closed->key.target_id == L"https://example.test/docs");
+        assert(closed->closed_at > 0 && closed->close_count == 1 && closed->browser == L"Chrome");
+        assert(index.apply(11, Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", 1}, {"reason", "closed"}}, &closed));
+        assert(!closed);
         assert(index.search(L"docs").empty());
         assert(!index.apply(99, Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", 1}}));
         assert(index.disconnect(22) && index.connection_count() == 1 && index.tab_count() == 1);
+    }
+    {
+        glint::TabIndex index;
+        assert(index.apply(7, hello("Chrome", "Work")));
+        auto remove = Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", 1}, {"reason", "closed"}};
+        const auto reject_archive = [&](const Json& item, const Json& removal) {
+            std::optional<glint::Tab> closed = glint::Tab{};
+            assert(index.apply(7, Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", Json::Array{item}}}, &closed));
+            assert(!closed);
+            assert(index.apply(7, removal, &closed));
+            assert(!closed && index.tab_count() == 0);
+        };
+        auto item = tab(1, "Private", "https://secret.test");
+        reject_archive(item, remove);
+        item["incognito"] = true;
+        reject_archive(item, remove);
+        item["incognito"] = false;
+        for (const char* url : {"file:///secret", "chrome://settings", "https://user:secret@test", "https:///missing-host", "http://bad host"}) {
+            item["url"] = url;
+            reject_archive(item, remove);
+        }
+        item["url"] = "http://host.test";
+        const auto snapshot = Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", Json::Array{item}}};
+        std::optional<glint::Tab> closed;
+        remove["reason"] = "window_closed";
+        assert(index.apply(7, snapshot, &closed) && !closed);
+        assert(index.apply(7, remove, &closed) && closed && closed->url == L"http://host.test");
+        assert(index.tab_count() == 0);
+        item["incognito"] = true;
+        reject_archive(item, remove);
+        item["incognito"] = false;
+        assert(index.apply(7, snapshot, &closed) && !closed);
+        assert(index.apply(7, Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", Json::Array{}}}, &closed));
+        assert(!closed && index.tab_count() == 0);
+        assert(index.apply(7, remove, &closed) && !closed);
+        assert(index.apply(7, snapshot, &closed) && !closed);
+        assert(index.disconnect(7) && index.tab_count() == 0);
+        assert(!index.apply(7, remove, &closed) && !closed);
+        assert(index.apply(7, hello("Chrome", "Work")));
+        for (const char* reason : {"replaced", "unclassified", "unavailable", "future_reason"}) {
+            remove["reason"] = reason;
+            reject_archive(item, remove);
+        }
+        remove.erase("reason");
+        reject_archive(item, remove);
     }
     {
         glint::TabIndex index;

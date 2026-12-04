@@ -17,6 +17,28 @@ void require_search(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void check_history_card_helpers() {
+    const auto closed = SearchCardKind::Closed;
+    const auto open = SearchCardKind::Open;
+    i18n::current_language = i18n::Language::English;
+    require_search(search_card_label(closed, L"Chrome") == L"Closed · Chrome", "English closed-card label");
+    require_search(search_card_label(open, L"Chrome") == L"Chrome", "active card has no closed label");
+    i18n::current_language = i18n::Language::Chinese;
+    require_search(search_card_label(closed, L"Edge") == L"已关闭 · Edge", "Chinese closed-card label");
+    require_search(search_card_label(closed, L"") == L"已关闭", "closed label does not require a known browser");
+    const auto normal = search_card_colors(closed, false, false);
+    const auto active = search_card_colors(open, false, false);
+    require_search(normal.background != active.background && normal.border != active.border && normal.foreground == ui::ink(),
+        "normal closed-card colors distinguish it from live results");
+    const auto selected = search_card_colors(closed, true, true);
+    require_search(selected.background == GetSysColor(COLOR_HIGHLIGHT) &&
+        selected.foreground == GetSysColor(COLOR_HIGHLIGHTTEXT) && selected.border == selected.foreground,
+        "high-contrast selected-card colors use system highlight colors");
+    const auto unselected = search_card_colors(closed, true, false);
+    require_search(unselected.background == GetSysColor(COLOR_WINDOW) &&
+        unselected.foreground == GetSysColor(COLOR_WINDOWTEXT), "high-contrast card colors use system window colors");
+}
+
 class SearchTestDesktop {
 public:
     SearchTestDesktop() {
@@ -185,6 +207,51 @@ struct SearchWindowTestAccess {
             app.px(height) + SearchCaption::height(dpi) + frame_height,
             SWP_NOACTIVATE | SWP_NOZORDER);
         app.layout();
+    }
+
+    static void check_history_search() {
+        SearchWindowTestAccess test;
+        auto& app = test.app;
+        app.history_ = std::make_unique<TabHistoryStorage>(L":memory:");
+        Tab archived;
+        archived.key.source = TabSource::History;
+        archived.title = L"Archive needle";
+        archived.browser = L"Chrome";
+        archived.closed_at = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        archived.url = L"https://example.test/work/1#old";
+        app.history_->record(archived);
+        archived.url = L"https://closed.test/needle#latest";
+        app.history_->record(archived);
+        SetWindowTextW(app.edit_, L"needle");
+        require_search(app.rows_.size() == 1 && app.rows_[0].url == archived.url,
+            "hot hits appear immediately; an open URL with a different title suppresses history");
+        auto disk = app.rows_.front();
+        disk.url = L"https://cold.test/needle";
+        disk.key.target_id = history_url_key(disk.url);
+        disk.close_count = 3;
+        const auto old = app.history_mailbox_->begin(app.window_);
+        const auto current = app.history_mailbox_->begin(app.window_);
+        app.history_mailbox_->publish(current, {disk, app.rows_.front()}, WM_HISTORY_EVENT);
+        app.history_mailbox_->publish(old, {}, WM_HISTORY_EVENT);
+        SendMessageW(app.window_, WM_HISTORY_EVENT, 0, 0);
+        require_search(app.rows_.size() == 2 && app.rows_[0].key == disk.key && app.rows_[1].url == archived.url,
+            "disk results merge by frequency, deduplicate hot rows and reject older completions");
+        require_search(ListView_GetNextItem(app.list_, -1, LVNI_SELECTED) == 1,
+            "selection follows the same closed URL when disk ranking moves it");
+        bool opened = false;
+        app.reopen_history_ = [&](std::wstring_view browser, std::wstring_view url, std::wstring&) {
+            opened = browser == archived.browser && url == archived.url;
+            return true;
+        };
+        app.activate_selected();
+        require_search(opened && !IsWindowVisible(app.window_), "history activation opens its full URL then hides search");
+        app.show_search();
+        app.history_mailbox_->publish(current, {disk}, WM_HISTORY_EVENT);
+        SendMessageW(app.window_, WM_HISTORY_EVENT, 0, 0);
+        require_search(app.query_empty_ && std::none_of(app.rows_.begin(), app.rows_.end(), [](const Tab& row) {
+            return row.key.source == TabSource::History;
+        }), "late disk results cannot replace empty-query recent cards");
     }
 
     void verify_controls_fit() const {
@@ -659,11 +726,13 @@ int wmain(int argc, wchar_t** argv) {
             throw std::runtime_error("usage: glint_search_window_tests [--screenshots directory]");
         }
         glint::SearchTestDesktop desktop;
+        glint::check_history_card_helpers();
         INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
         glint::require_search(InitCommonControlsEx(&controls) != FALSE, "initialize native search controls");
         glint::i18n::current_language = glint::i18n::Language::Chinese;
         glint::SearchWindowTestAccess::check_connections(screenshots);
         glint::SearchWindowTestAccess::check_query_modes(screenshots);
+        glint::SearchWindowTestAccess::check_history_search();
         glint::SearchWindowTestAccess::check_reopen_and_failure_recovery();
         glint::SearchWindowTestAccess::check_activated_targets_return_as_recent_cards();
         glint::SearchWindowTestAccess::check_dpi_and_rendering(screenshots);

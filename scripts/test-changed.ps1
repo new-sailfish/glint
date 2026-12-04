@@ -57,6 +57,11 @@ $maxMappedTargets = 4
 # shared by several targets intentionally selects all of them until its fan-out
 # reaches the threshold below, where core and bridge smoke checks are used.
 $testByFile = @{
+  'src/tab_history_storage.cpp' = @('glint_tab_history', 'glint_search_window')
+  'src/tab_history_storage.hpp' = @('glint_tab_history', 'glint_search_window')
+  'third_party/sqlite/sqlite3.c' = @('glint_tab_history', 'glint_search_window')
+  'third_party/sqlite/sqlite3.h' = @('glint_tab_history', 'glint_search_window')
+  'tests/test_tab_history_storage.cpp' = @('glint_tab_history')
   'tests/test_update_schedule.cpp' = @('glint_update_schedule')
   'tests/test_update_feed.cpp' = @('glint_update_feed')
   'tests/test_update_install.cpp' = @('glint_update_install')

@@ -16,6 +16,8 @@
 #include "update_install.hpp"
 #include "search_navigation.hpp"
 #include "search_results.hpp"
+#include "tab_history_storage.hpp"
+#include "browser_launch.hpp"
 #include "search_cards.hpp"
 #include "recent_results.hpp"
 #include "search_caption.hpp"
@@ -56,6 +58,7 @@ constexpr UINT WM_SHOW_SEARCH = WM_APP + 4;
 constexpr UINT WM_UPDATE_EVENT = WM_APP + 5;
 constexpr UINT WM_DESKTOP_EVENT = WM_APP + 6;
 constexpr UINT WM_ICON_EVENT = WM_APP + 7;
+constexpr UINT WM_HISTORY_EVENT = WM_APP + 8;
 constexpr UINT_PTR UPDATE_TIMER = 20;
 constexpr UINT_PTR STARTUP_TIMER = 21;
 constexpr UINT ID_TRAY_SHOW = 1001;
@@ -85,6 +88,8 @@ public:
         INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS};
         InitCommonControlsEx(&controls);
         if (!create_window()) return 1;
+        const std::filesystem::path local_data(win::local_app_data());
+        if (local_data.is_absolute()) history_ = std::make_unique<TabHistoryStorage>(local_data / L"Glint" / L"tab_history.db");
         pipe_.start();
         desktop_targets_.start(window_, WM_DESKTOP_EVENT);
         const auto update_window = window_;
@@ -180,6 +185,14 @@ private:
     UINT taskbar_created_ = 0;
     bool tray_added_ = false;
     TabIndex index_;
+    std::unique_ptr<TabHistoryStorage> history_;
+    std::function<bool(std::wstring_view, std::wstring_view, std::wstring&)> reopen_history_ = browser_launch::open_history;
+    std::shared_ptr<HistorySearchMailbox> history_mailbox_ = std::make_shared<HistorySearchMailbox>();
+    std::wstring history_query_;
+    std::vector<Tab> disk_history_;
+    std::unordered_set<std::wstring> open_urls_;
+    std::atomic_bool open_urls_dirty_ = true;
+    std::atomic_bool history_dirty_ = false;
     ConnectionOverview connection_overview_;
     PipeServer pipe_;
     desktop::DesktopTargetService desktop_targets_;
@@ -352,6 +365,12 @@ private:
         case WM_DESTROY:
             self->shutdown(); PostQuitMessage(0); return 0;
         case WM_PIPE_EVENT: self->drain_events(); return 0;
+        case WM_HISTORY_EVENT:
+            if (auto rows = self->history_mailbox_->take()) {
+                self->disk_history_ = std::move(*rows);
+                if (IsWindowVisible(hwnd)) self->refresh_results();
+            }
+            return 0;
         case WM_TRAY_EVENT:
             if (lparam == NIN_BALLOONUSERCLICK) { self->show_updates(false); return 0; }
             if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) self->show_search();
@@ -595,6 +614,11 @@ private:
                 : selected ? ui::wash() : item % 2 ? RGB(249, 251, 255) : ui::surface();
             draw.clrText = contrast ? GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT)
                 : !results || draw.iSubItem == 0 ? ui::ink() : ui::muted();
+            if (results && item >= 0 && static_cast<std::size_t>(item) < rows_.size() && rows_[item].key.source == TabSource::History) {
+                const auto colors = search_card_colors(SearchCardKind::Closed, contrast, selected);
+                draw.clrTextBk = colors.background;
+                draw.clrText = colors.foreground;
+            }
             if (!contrast && !results && draw.iSubItem == 1) {
                 const auto& profiles = connection_overview_.profiles();
                 if (item >= 0 && static_cast<std::size_t>(item) < profiles.size()) {
@@ -660,7 +684,7 @@ private:
     }
 
     std::wstring source_name(const Tab& row) const {
-        if (row.key.source != TabSource::Browser) return row.application;
+        if (row.key.source != TabSource::Browser && row.key.source != TabSource::History) return row.application;
         std::wstring name = row.browser;
         std::transform(name.begin(), name.end(), name.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
         if (name == L"chrome") return L"Chrome";
@@ -839,7 +863,7 @@ private:
         // Translation does not change the query or connection data. Updating
         // cells in place preserves selection, keyboard focus and scroll.
         for (std::size_t i = 0; i < rows_.size(); ++i) {
-            std::wstring name = source_name(rows_[i]);
+            std::wstring name = result_source_label(rows_[i]);
             ListView_SetItemText(list_, static_cast<int>(i), 2, name.data());
         }
         const auto& profiles = connection_overview_.profiles();
@@ -866,6 +890,34 @@ private:
         hotkey_window_->show(hotkey_.current());
     }
 
+    std::wstring result_source_label(const Tab& row) const {
+        return search_card_label(row.key.source == TabSource::History ? SearchCardKind::Closed : SearchCardKind::Open, source_name(row));
+    }
+
+    void refresh_history(const std::wstring& query, bool reset) {
+        if (!history_) return;
+        const bool changed = history_dirty_.exchange(false);
+        if (query != history_query_ || reset || changed) {
+            history_query_ = query;
+            disk_history_.clear();
+            const auto generation = history_mailbox_->begin(window_);
+            if (!query.empty()) {
+                history_->search(query, [mailbox = std::weak_ptr(history_mailbox_), generation](std::vector<Tab> matches) {
+                    if (auto receiver = mailbox.lock()) receiver->publish(generation, std::move(matches), WM_HISTORY_EVENT);
+                });
+            }
+        }
+        if (query.empty()) return;
+        const auto hot = history_->hot(query);
+        if (hot.empty() && disk_history_.empty()) return;
+        if (open_urls_dirty_.exchange(false)) {
+            open_urls_.clear();
+            for (const auto& tab : index_.search(L"", (std::numeric_limits<std::size_t>::max)()))
+                open_urls_.insert(history_url_key(tab.url));
+        }
+        append_history_results(rows_, open_urls_, hot, disk_history_);
+    }
+
     void refresh_results(bool reset_selection = false) {
         if (!edit_ || !list_) return;
         refresh_connections();
@@ -881,6 +933,7 @@ private:
         rows_.insert(rows_.end(), std::make_move_iterator(native.begin()),
             std::make_move_iterator(native.end()));
         if (query_empty_) rows_ = select_recent_results(std::move(rows_));
+        refresh_history(query, reset_selection);
         SendMessageW(list_, WM_SETREDRAW, FALSE, 0);
         ListView_SetView(list_, query_empty_ ? LV_VIEW_TILE : LV_VIEW_DETAILS);
         ListView_SetBkColor(list_, query_empty_ ? ui::background() : ui::surface());
@@ -892,7 +945,7 @@ private:
             LVITEMW item{LVIF_TEXT, static_cast<int>(i), 0, 0, 0, const_cast<LPWSTR>(row.title.c_str()), 0, 0, 0};
             ListView_InsertItem(list_, &item);
             ListView_SetItemText(list_, static_cast<int>(i), 1, const_cast<LPWSTR>(row.url.c_str()));
-            std::wstring source = source_name(row);
+            std::wstring source = result_source_label(row);
             ListView_SetItemText(list_, static_cast<int>(i), 2, const_cast<LPWSTR>(source.c_str()));
             if (query_empty_) {
                 UINT columns[] = {2, 1};
@@ -961,6 +1014,12 @@ private:
         const int selected = ListView_GetNextItem(list_, -1, LVNI_SELECTED);
         if (selected < 0 || static_cast<std::size_t>(selected) >= rows_.size()) return;
         const auto& tab = rows_[static_cast<std::size_t>(selected)];
+        if (tab.key.source == TabSource::History) {
+            std::wstring error;
+            if (reopen_history_(tab.browser, tab.url, error)) hide_search();
+            else MessageBoxW(window_, error.c_str(), L"Glint", MB_OK | MB_ICONWARNING);
+            return;
+        }
         if (tab.key.source != TabSource::Browser) {
             // Permission must be granted while Glint still owns the foreground.
             // The desktop worker then selects a UIA tab, if applicable, and
@@ -1004,7 +1063,13 @@ private:
         try {
             const Json parsed = Json::parse(message);
             std::lock_guard lock(event_mutex_);
-            if (!index_.apply(id, parsed) && parsed.find("type") && parsed.at("type").is_string() && parsed.at("type").as_string() != "activate_result") return;
+            std::optional<Tab> closed;
+            if (!index_.apply(id, parsed, &closed) && parsed.find("type") && parsed.at("type").is_string() && parsed.at("type").as_string() != "activate_result") return;
+            open_urls_dirty_ = true;
+            if (history_ && closed) {
+                history_->record(std::move(*closed));
+                history_dirty_ = true;
+            }
             const auto* type = parsed.find("type");
             if (type && type->is_string() && (type->as_string() == "hello" || type->as_string() == "snapshot"))
                 connection_events_.push_back(index_.connections());
@@ -1026,6 +1091,7 @@ private:
         {
             std::lock_guard lock(event_mutex_);
             index_.disconnect(id);
+            open_urls_dirty_ = true;
             connection_events_.push_back(index_.connections());
         }
         if (window_) PostMessageW(window_, WM_PIPE_EVENT, 0, 0);
@@ -1071,6 +1137,7 @@ private:
 
     void shutdown() {
         if (!window_) return;
+        history_mailbox_->begin(nullptr);
         icon_cache_.stop();
         KillTimer(window_, UPDATE_TIMER); KillTimer(window_, STARTUP_TIMER);
         update_window_.reset();
@@ -1078,6 +1145,7 @@ private:
         hotkey_window_.reset();
         setup_.reset();
         hotkey_.stop(); remove_tray(); pipe_.stop(); desktop_targets_.stop(); window_ = nullptr;
+        history_.reset();
         if (font_) { DeleteObject(font_); font_ = nullptr; }
         if (heading_font_) { DeleteObject(heading_font_); heading_font_ = nullptr; }
         if (small_font_) { DeleteObject(small_font_); small_font_ = nullptr; }

@@ -128,9 +128,19 @@
       title: typeof tab.title === 'string' ? tab.title : '',
       url: typeof tab.url === 'string' ? tab.url : '',
       active: Boolean(tab.active),
+      ...(typeof tab.incognito === 'boolean' ? {incognito: tab.incognito} : {}),
       lastAccessed: typeof tab.lastAccessed === 'number' && Number.isFinite(tab.lastAccessed) &&
         tab.lastAccessed > 0 && tab.lastAccessed <= Number.MAX_SAFE_INTEGER ? Math.trunc(tab.lastAccessed) : 0,
     };
+  }
+
+  function canArchive(tab) {
+    if (!tab || tab.incognito !== false || /[\s\\\u0000-\u001f\u007f]/.test(tab.url)) return false;
+    const authority = /^https?:\/\/([^/?#]+)/i.exec(tab.url)?.[1];
+    if (!authority || authority.includes('@')) return false;
+    try {
+      return Boolean(new URL(tab.url).hostname);
+    } catch (_) { return false; }
   }
 
   function browserNameFromUserAgent(userAgent) {
@@ -194,14 +204,16 @@
       events.onAttached && events.onAttached.addListener(tabId => this.queueEvent({kind: 'upsert', tabId}));
       // A detached tab can still exist in another window. Reading it avoids a transient false removal.
       events.onDetached && events.onDetached.addListener(tabId => this.queueEvent({kind: 'upsert', tabId}));
-      events.onRemoved && events.onRemoved.addListener(tabId => {
+      events.onRemoved && events.onRemoved.addListener((tabId, info) => {
         this.accessTimes.delete(Number(tabId));
-        this.queueEvent({kind: 'remove', tabId});
+        const reason = info?.isWindowClosing === true ? 'window_closed'
+          : info?.isWindowClosing === false ? 'closed' : 'unclassified';
+        this.queueEvent({kind: 'remove', tabId, reason});
       });
       // Prerendering can replace a tab ID without firing onRemoved for the old ID.
       events.onReplaced && events.onReplaced.addListener((addedTabId, removedTabId) => {
         this.accessTimes.delete(Number(removedTabId));
-        this.queueEvent({kind: 'remove', tabId: removedTabId});
+        this.queueEvent({kind: 'remove', tabId: removedTabId, reason: 'replaced'});
         this.queueEvent({kind: 'upsert', tabId: addedTabId});
       });
       this.listenersAttached = true;
@@ -245,23 +257,31 @@
 
     async processEvent(event, epoch = this.connectionEpoch) {
       if (!event || event.tabId === undefined || event.tabId === null) return;
+      const tabId = Number(event.tabId);
       if (event.kind === 'remove') {
-        this.index.delete(Number(event.tabId));
-        this.accessTimes.delete(Number(event.tabId));
-        this.send({type: 'remove', tabId: Number(event.tabId)});
+        const isClose = event.reason === 'closed' || event.reason === 'window_closed';
+        const reason = isClose && !canArchive(this.index.get(tabId)) ? 'unclassified' : event.reason;
+        this.index.delete(tabId);
+        this.accessTimes.delete(tabId);
+        this.send({type: 'remove', tabId, reason}, epoch);
         return;
       }
       try {
-        const tab = await this.api.tabs.get(Number(event.tabId));
+        const tab = await this.api.tabs.get(tabId);
         if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
+        if (tab.incognito) {
+          this.accessTimes.delete(tabId);
+          if (this.index.delete(tabId)) this.send({type: 'remove', tabId, reason: 'unclassified'}, epoch);
+          return;
+        }
         const normalized = this.normalizeCurrentTab(tab);
         this.index.set(normalized.tabId, normalized);
         this.send({type: 'upsert', tab: normalized});
       } catch (_) {
         if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
-        this.index.delete(Number(event.tabId));
-        this.accessTimes.delete(Number(event.tabId));
-        this.send({type: 'remove', tabId: Number(event.tabId)});
+        this.index.delete(tabId);
+        this.accessTimes.delete(tabId);
+        this.send({type: 'remove', tabId, reason: 'unavailable'}, epoch);
       }
     }
 
@@ -280,7 +300,7 @@
       try {
         const tabs = await this.api.tabs.query({});
         if (!this.desktopConnected || epoch !== this.connectionEpoch) return;
-        const normalized = tabs.map(tab => this.normalizeCurrentTab(tab));
+        const normalized = tabs.filter(tab => !tab.incognito).map(tab => this.normalizeCurrentTab(tab));
         this.index = new Map(normalized.map(tab => [tab.tabId, tab]));
         this.send({type: 'snapshot', tabs: normalized}, epoch);
       } finally {
@@ -377,6 +397,7 @@
 
     setDesktopState(connected, generation = null) {
       this.connectionEpoch++;
+      this.index.clear();
       this.desktopConnected = connected;
       this.desktopGeneration = generation;
       this.syncing = false;
@@ -433,7 +454,7 @@
         // a different window while leaving the requested tab behind it.
         const activated = await this.api.tabs.update(tabId, {active: true});
         if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
-        if (!activated || activated.active !== true) throw failure('activationFailed', 'activation_failed');
+        if (!activated || activated.incognito || activated.active !== true) throw failure('activationFailed', 'activation_failed');
         const windowId = Number(activated.windowId);
         if (!Number.isSafeInteger(windowId) || windowId < 0) throw failure('invalidWindow', 'invalid_window_id');
         const win = await this.api.windows.get(windowId);
@@ -472,7 +493,7 @@
         if (!focused) throw failure('focusFailed', 'window_not_focused');
         const currentTab = await this.api.tabs.get(tabId);
         if (epoch !== this.connectionEpoch || !this.desktopConnected) return;
-        if (!currentTab.active || currentTab.windowId !== windowId) throw failure('tabChanged', 'activation_superseded');
+        if (currentTab.incognito || !currentTab.active || currentTab.windowId !== windowId) throw failure('tabChanged', 'activation_superseded');
         // Already-active tabs may not emit another browser activation event.
         this.rememberAccess(currentTab.id, this.now());
         const normalized = this.normalizeCurrentTab(currentTab);

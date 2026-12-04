@@ -4,8 +4,56 @@
 #include "search_navigation.hpp"
 
 #include <optional>
+#include <algorithm>
+#include <mutex>
+#include <unordered_set>
 
 namespace glint {
+
+class HistorySearchMailbox {
+public:
+    std::uint64_t begin(HWND window) {
+        std::lock_guard lock(mutex_);
+        window_ = window;
+        rows_.reset();
+        return ++generation_;
+    }
+
+    void publish(std::uint64_t generation, std::vector<Tab> rows, UINT message) {
+        std::lock_guard lock(mutex_);
+        if (!window_ || generation != generation_) return;
+        rows_ = std::move(rows);
+        PostMessageW(window_, message, 0, 0);
+    }
+
+    std::optional<std::vector<Tab>> take() {
+        std::lock_guard lock(mutex_);
+        return std::exchange(rows_, std::nullopt);
+    }
+
+private:
+    std::mutex mutex_;
+    HWND window_ = nullptr;
+    std::uint64_t generation_ = 0;
+    std::optional<std::vector<Tab>> rows_;
+};
+
+inline void append_history_results(std::vector<Tab>& rows, const std::unordered_set<std::wstring>& open_urls,
+                                   const std::vector<Tab>& hot, const std::vector<Tab>& disk) {
+    std::unordered_set<std::wstring> seen;
+    auto append = [&](const Tab& tab) {
+        const auto& key = tab.key.target_id;
+        if (!key.empty() && !open_urls.contains(key) && seen.insert(key).second) rows.push_back(tab);
+    };
+    const auto first = rows.size();
+    for (const auto& tab : hot) append(tab);
+    for (const auto& tab : disk) append(tab);
+    std::sort(rows.begin() + first, rows.end(), [](const Tab& left, const Tab& right) {
+        if (left.close_count != right.close_count) return left.close_count > right.close_count;
+        if (left.closed_at != right.closed_at) return left.closed_at > right.closed_at;
+        return left.key.target_id < right.key.target_id;
+    });
+}
 
 class SearchResultSelection {
 public:

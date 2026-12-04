@@ -57,13 +57,14 @@ controls; **Connect browser** stays available beside the status.
 | Keep results current | Browser tab changes and desktop window creation, closure or title changes update the index. |
 | Use the keyboard | Global shortcut, arrow-key navigation, Enter to activate, and Esc to hide. The shortcut is configurable. |
 | See connection status | A profile table shows connection state and tab counts. Optional profile labels distinguish work and personal browsers. |
-| Work locally | Extensions send browser tab metadata through a local bridge; the desktop indexes native windows directly. The search index stays in memory and is rebuilt after restart. |
+| Reopen a closed page | Type part of its title or URL and select a **Closed** result to open the saved URL in a new browser window. Open tabs take priority. |
+| Work locally | Live tabs and desktop windows stay in memory. Glint keeps eligible closed pages locally for up to 30 days and 10,000 distinct URLs. Private tabs are excluded. |
 
 The extension reads browser tab titles, URLs, IDs and activation state. It does
 not inject scripts or read page contents. Desktop windows are indexed by their
 visible top-level titles and application names. Search covers connected browser
 tabs, eligible window results, and supported Notepad tabs; it does not search
-bookmarks or browsing history. Tab-level support beyond browsers is limited to
+bookmarks or the browser's own browsing history. Tab-level support beyond browsers is limited to
 Notepad tabs exposed through UI Automation; Glint does not add a Sublime plugin
 or expand arbitrary application UI trees into results.
 

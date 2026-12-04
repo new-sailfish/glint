@@ -1,9 +1,16 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+
 #include "language.hpp"
 #include "browser_launch.hpp"
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cwchar>
+
+#pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "normaliz.lib")
 
 namespace glint::browser_launch {
 namespace {
@@ -14,6 +21,69 @@ const wchar_t* executable_name(Browser browser) {
 
 const wchar_t* browser_name(Browser browser) {
     return browser == Browser::Chrome ? L"Chrome" : L"Edge";
+}
+
+bool equals_ignoring_case(std::wstring_view value, std::wstring_view expected) {
+    return value.size() == expected.size() && CompareStringOrdinal(value.data(), static_cast<int>(value.size()),
+        expected.data(), static_cast<int>(expected.size()), TRUE) == CSTR_EQUAL;
+}
+
+constexpr std::size_t max_command_length = 32766;
+
+bool valid_host(std::wstring_view host) {
+    if (host.empty()) return false;
+    if (host.front() == L'[') {
+        if (host.back() != L']') return false;
+        IN6_ADDR address{};
+        return InetPtonW(AF_INET6, std::wstring(host.substr(1, host.size() - 2)).c_str(), &address) == 1;
+    }
+    wchar_t ascii[256]{};
+    const int length = IdnToAscii(IDN_USE_STD3_ASCII_RULES, host.data(), static_cast<int>(host.size()), ascii, 255);
+    if (length <= 0) return false;
+    std::wstring_view name(ascii, length);
+    if (name.ends_with(L'.')) name.remove_suffix(1);
+    if (name.empty() || name.size() > 253) return false;
+    const auto last = name.substr(name.rfind(L'.') + 1);
+    const bool numeric = !last.empty() && last.find_first_not_of(L"0123456789") == last.npos;
+    const bool hex = last.size() >= 2 && (last.starts_with(L"0x") || last.starts_with(L"0X")) &&
+        last.find_first_not_of(L"0123456789abcdefABCDEF", 2) == last.npos;
+    if (!numeric && !hex) return true;
+    IN_ADDR address{};
+    return InetPtonW(AF_INET, std::wstring(name).c_str(), &address) == 1;
+}
+
+bool valid_authority(std::wstring_view authority) {
+    if (authority.empty() || authority.find_first_of(L"@%") != authority.npos) return false;
+    const auto bracket = authority.find(L']');
+    if (authority.starts_with(L'[') && bracket == authority.npos) return false;
+    const auto split = authority.starts_with(L'[') ? bracket + 1 : authority.find(L':');
+    if (!valid_host(authority.substr(0, split))) return false;
+    if (split == authority.npos || split == authority.size()) return true;
+    if (authority[split] != L':' || split + 1 == authority.size()) return false;
+    unsigned port = 0;
+    for (const auto digit : authority.substr(split + 1)) {
+        if (digit < L'0' || digit > L'9') return false;
+        port = port * 10 + (digit - L'0');
+        if (port > 65535) return false;
+    }
+    return true;
+}
+
+bool is_web_address(std::wstring_view url) {
+    if (url.empty() || url.size() > max_command_length || std::any_of(url.begin(), url.end(), [](wchar_t ch) {
+            return ch <= L' ' || (ch >= 0x7f && ch <= 0x9f) || ch == L'"' || ch == L'\\';
+        })) return false;
+    const auto delimiter = url.find(L"://");
+    if (delimiter == std::wstring_view::npos) return false;
+    const auto scheme = url.substr(0, delimiter);
+    if (!equals_ignoring_case(scheme, L"http") && !equals_ignoring_case(scheme, L"https")) return false;
+    const auto address = url.substr(delimiter + 3);
+    const auto authority = address.substr(0, address.find_first_of(L"/?#"));
+    return valid_authority(authority);
+}
+
+std::wstring new_window_command(const std::filesystem::path& executable, std::wstring_view url) {
+    return L"\"" + executable.wstring() + L"\" --new-window \"" + std::wstring(url) + L"\"";
 }
 
 std::wstring read_app_path(detail::RegistryHive hive, detail::RegistryView view, const wchar_t* executable) {
@@ -87,7 +157,7 @@ std::filesystem::path candidate_path(std::wstring value, Browser browser, const 
     if (first == std::wstring::npos) return {};
     value = value.substr(first, value.find_last_not_of(L" \t\r\n") - first + 1);
     if (value.size() >= 2 && value.front() == L'"' && value.back() == L'"') value = value.substr(1, value.size() - 2);
-    if (value.find_first_of(L"\"\r\n") != std::wstring::npos) return {};
+    if (value.find_first_of(L"\"\r\n") != std::wstring::npos || value.find(L'\0') != std::wstring::npos) return {};
     const std::filesystem::path path(value);
     if (!path.is_absolute() || _wcsicmp(path.filename().c_str(), executable_name(browser)) != 0) return {};
     return sources.is_file(path) ? path : std::filesystem::path{};
@@ -105,6 +175,10 @@ std::filesystem::path find_executable(Browser browser) {
 
 bool open_extensions(Browser browser, std::wstring& error) {
     return detail::open_extensions(browser, error, system_sources(), launch_process);
+}
+
+bool open_history(std::wstring_view browser, std::wstring_view url, std::wstring& error) {
+    return detail::open_history(browser, url, error, system_sources(), launch_process);
 }
 
 namespace detail {
@@ -132,7 +206,46 @@ std::wstring command_line(const std::filesystem::path& executable, Browser brows
     // Chromium filters privileged chrome:// and edge:// pages supplied by an
     // external command line. Open a neutral window; the guide copies the page
     // address for the user to paste into the browser's address bar.
-    return L"\"" + executable.wstring() + L"\" --new-window \"about:blank\"";
+    return new_window_command(executable, L"about:blank");
+}
+
+bool open_history(std::wstring_view browser, std::wstring_view url, std::wstring& error,
+                  const SearchSources& sources, const Launcher& launch) {
+    if (!is_web_address(url)) {
+        error = i18n::text(L"The saved address must be an HTTP or HTTPS URL.", L"历史地址必须是 HTTP 或 HTTPS 网址。");
+        return false;
+    }
+    const bool chrome = equals_ignoring_case(browser, L"chrome");
+    if (!chrome && !equals_ignoring_case(browser, L"edge")) {
+        error = i18n::text(L"The saved page is not from Chrome or Edge.", L"历史页面不是来自 Chrome 或 Edge。");
+        return false;
+    }
+    auto kind = chrome ? Browser::Chrome : Browser::Edge;
+    auto executable = find_executable(kind, sources);
+    if (executable.empty()) {
+        kind = chrome ? Browser::Edge : Browser::Chrome;
+        executable = find_executable(kind, sources);
+    }
+    if (executable.empty()) {
+        error = i18n::text(L"Could not find an installed Chrome or Edge browser.", L"未找到已安装的 Chrome 或 Edge 浏览器。");
+        return false;
+    }
+    const auto command = L"\"" + executable.wstring() + L"\" --new-window -- \"" + std::wstring(url) + L"\"";
+    if (command.size() > max_command_length) {
+        error = i18n::text(L"The saved address is too long to open.", L"历史地址过长，无法打开。");
+        return false;
+    }
+    const auto code = launch(executable, command);
+    if (code == ERROR_SUCCESS) {
+        error.clear();
+        return true;
+    }
+    error = i18n::text(L"Could not open the saved page in ", L"无法在 ") + std::wstring(browser_name(kind)) +
+        i18n::text(L" (Windows error ", L" 中打开历史页面（Windows 错误 ") + std::to_wstring(code);
+    const auto description = system_error(code);
+    if (!description.empty()) error += i18n::text(L": ", L"：") + description;
+    error += i18n::text(L").", L"）。");
+    return false;
 }
 
 bool open_extensions(Browser browser, std::wstring& error, const SearchSources& sources, const Launcher& launch) {

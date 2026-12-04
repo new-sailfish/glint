@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 
 namespace glint::browser_launch {
 
@@ -16,6 +17,7 @@ std::filesystem::path find_executable(Browser browser);
 // for the user to paste, since Chromium filters external internal-page launches.
 // Success only means that Windows accepted the browser launch request.
 bool open_extensions(Browser browser, std::wstring& error);
+bool open_history(std::wstring_view browser, std::wstring_view url, std::wstring& error);
 
 namespace detail {
 
@@ -34,6 +36,8 @@ using Launcher = std::function<std::uint32_t(const std::filesystem::path&, const
 
 std::filesystem::path find_executable(Browser browser, const SearchSources& sources);
 std::wstring command_line(const std::filesystem::path& executable, Browser browser);
+bool open_history(std::wstring_view browser, std::wstring_view url, std::wstring& error,
+                  const SearchSources& sources, const Launcher& launch);
 bool open_extensions(Browser browser, std::wstring& error, const SearchSources& sources, const Launcher& launch);
 
 } // namespace detail

@@ -339,7 +339,17 @@ read arbitrary application content. Local extension storage holds its profile id
 optional label and language preference. The extension UI loads no external
 scripts, fonts or other dependencies. The browser tab and window indexes are
 memory-only and are rebuilt from current tabs and windows after reconnecting or
-restarting.
+restarting. Separately, Glint saves ordinary HTTP(S) pages closed while the bridge
+is connected in `%LOCALAPPDATA%\Glint\tab_history.db`. This local database contains
+titles, full URLs (which may contain sensitive query strings), browser and profile
+labels, last-close times and counts. Private tabs and internal browser pages are
+excluded. URLs differing only by fragment share one record; the latest full URL
+is used for recovery. History is limited to 30 days and 10,000 distinct URLs.
+
+Type a title or URL and choose a **Closed** result to reopen it in a new browser
+window. This reopens the address, not the previous session or form data. A crash
+can lose recent unflushed closes. To clear this history, exit Glint and delete
+the database and any sibling files named `tab_history.db-wal` or `tab_history.db-shm`.
 
 ## Uninstall
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -97,7 +98,11 @@ using ConnectionId = std::uint64_t;
 
 // Browser tabs arrive from the native-messaging bridge. Native entries are
 // supplied by the desktop process and never enter the browser TabIndex.
-enum class TabSource { Browser, Window, UiTab };
+enum class TabSource { Browser, Window, UiTab, History };
+
+inline std::wstring history_url_key(std::wstring_view url) {
+    return std::wstring(url.substr(0, url.find(L'#')));
+}
 
 struct TabKey {
     ConnectionId connection_id = 0;
@@ -127,6 +132,9 @@ struct Tab {
     std::vector<int> runtime_id;
     // Discovered locally from the owning process, never supplied by the protocol.
     std::wstring executable_path;
+    std::optional<bool> incognito;
+    std::int64_t closed_at = 0;
+    std::int64_t close_count = 0;
     bool operator==(const Tab&) const = default;
 };
 
@@ -146,7 +154,7 @@ struct ConnectionInfo {
 // Failed validation leaves the existing connection and its tabs unchanged.
 class TabIndex {
 public:
-    bool apply(ConnectionId connection_id, const Json& message);
+    bool apply(ConnectionId connection_id, const Json& message, std::optional<Tab>* closed = nullptr);
     bool disconnect(ConnectionId connection_id);
     // Call before sending a browser activation. Only its matching successful
     // reply records the visit, including when an older extension omits recency.

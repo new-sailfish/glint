@@ -52,7 +52,7 @@ message; reloading the updated extension enables synchronization.
 ```json
 {"type":"snapshot","tabs":[
  {"tabId":3,"windowId":1,"index":0,"title":"Docs",
-  "url":"https://example.test/docs","active":true,"pinned":false}]}
+  "url":"https://example.test/docs","active":true,"pinned":false,"incognito":false}]}
 ```
 
 An incremental update uses the same tab fields in a nested `tab` object:
@@ -66,9 +66,22 @@ Older extensions remain compatible and contribute tabs with an unknown access ti
 
 ```json
 {"type":"upsert","tab":{"tabId":3,"windowId":1,"index":0,
- "title":"Docs","url":"https://example.test/docs","active":true}}
-{"type":"remove","tabId":3}
+ "title":"Docs","url":"https://example.test/docs","active":true,"incognito":false}}
+{"type":"remove","tabId":3,"reason":"closed"}
 ```
+
+`remove.reason` classifies why a live tab left the index. Both `closed` and
+`window_closed` report a real `tabs.onRemoved` event and are eligible for
+history. The latter means the tab closed with its window; a window disappearing
+without a per-tab event is not evidence of a tab close.
+`replaced`, `unavailable`, and `unclassified` must not be
+archived. Older clients may omit `reason`, which is treated as unclassified.
+Extensions exclude incognito tabs from snapshots and updates; unknown privacy
+metadata is not eligible for archival. Only HTTP(S) URLs without embedded
+credentials may be archived. The desktop independently checks that the last
+indexed snapshot or upsert explicitly contained `incognito:false`. The remove
+frame never supplies a title or URL. Snapshot replacement, reconnect and
+disconnect never generate history entries.
 
 The desktop requests activation through the bridge (the request may include
 `requestId`, `tabId`, and `windowId`). The bridge reports the result as:
