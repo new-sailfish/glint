@@ -100,9 +100,13 @@ within twelve polls (at most 550 ms of explicit waits). The checks stop when
 the desktop connection changes. Windows may still refuse foreground activation;
 an API call resolving or a single focused sample is insufficient.
 
-Tab removal updates the in-memory index and posts a UI refresh immediately.
-The extension handles `onReplaced` by retiring the old ID and adding the new
-one, and drains queued close events even when a snapshot query fails.
+Tab removal retires the live ID immediately. The extension excludes incognito tabs and classifies removals with `remove.reason`. Only `closed` and `window_closed` describe a real close. Desktop-side `TabIndex::apply` uses the last indexed tab for that connection and ID: it must explicitly be non-private and have an HTTP(S) URL without embedded credentials. Replacement, unreadable tabs, missing or unknown reasons, snapshot reconciliation and disconnect never create history.
+
+Only the desktop owns `TabHistoryStorage`. It stores the latest full URL, title, browser, profile label, close time and close count under a fragment-free URL key in `%LOCALAPPDATA%\Glint\tab_history.db`. The Windows history library statically compiles the SQLite amalgamation in `third_party/sqlite` with the FTS5 trigram tokenizer; it adds no runtime DLL and `glint_core` remains free of third-party dependencies.
+
+The close path updates a 50-entry in-memory LRU and a bounded dirty queue, with no disk I/O. A single worker commits a transaction after the 21st queued raw close event (including repeated URLs), or once the oldest pending event has waited 30 seconds. Startup, batch writes and idle maintenance prune records older than 30 days and keep at most 10,000 distinct URLs.
+
+For a nonempty query the desktop shows live results and `hot` cache matches first. The worker searches the database asynchronously; `HistorySearchMailbox` rejects replies from older query generations. Open browser URLs suppress history duplicates even when their fragments differ. Historical matches show **Closed** / **已关闭** in addition to distinct row styling; high contrast uses system colors without relying on color alone. Selecting one calls `browser_launch::open_history` with a validated HTTP(S) URL as a separate argument after `--new-window --`. It uses the original Chrome or Edge executable, trying the other supported browser only if the original is missing, not after a launch error. It never sends an activation request for a stale tab ID.
 
 Search keyboard navigation uses a small native-control helper: Up in the query
 keeps input focus, while Down selects the first result. Up from the first result

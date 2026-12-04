@@ -116,7 +116,7 @@ Clicking a card also switches to it. Typing replaces the cards with the usual
 search list; clearing the query restores the cards.
 
 Changing the query selects the first result while keeping the
-caret in the search field. Press Enter to switch immediately. Background
+caret in the search field. Open tabs take priority. A search can also match ordinary pages you recently closed, marked **Closed** (**已关闭** in Chinese). Press Enter on a closed result to reopen its URL in a new browser window; on a live result, Enter switches to the existing target. Background
 updates preserve your selected result when it still matches; if it disappears,
 the first remaining result is selected. With no results, Enter does nothing.
 While an input method is composing text or showing candidates, its keys stay
@@ -131,7 +131,7 @@ with the search field, so confirming a candidate does not switch tabs.
 | Typed search field | `↑` | Keep focus in the field. |
 | First result | `↑`, `Home` or `PageUp` | Return to the search field, preserving text and caret. |
 | Other results | Arrow keys, `Home` and `PageUp` | Use normal list navigation. |
-| Search field or selected result | `Enter` | Activate the selected browser tab, supported Notepad tab, or desktop window, unless an input method is handling the key. |
+| Search field or selected result | `Enter` | Switch to the selected live target or reopen a **Closed** page in a new browser window, unless an input method is handling the key. |
 | Selected result | Type text | Return to the search field and continue the query. |
 | Search window | `Ctrl+F` | Focus and select the search query. |
 | Search window | `F2` | Expand or collapse browser connection details. |
@@ -173,8 +173,7 @@ its search window and its global shortcut.
 A connected browser profile owns a separate `GlintBridge.exe` process.
 After desktop exit, that bridge waits for the desktop to start again. It does not
 launch a desktop window or repeatedly start new bridge processes. Starting
-Glint reconnects automatically and requests a fresh tab snapshot; the tab index
-is not saved to disk.
+Glint reconnects automatically and requests a fresh tab snapshot. The live tab and window indexes are rebuilt, not saved to disk. Eligible closed HTTP(S) pages are kept separately in the local `tab_history.db`.
 
 The bridge is a copy of the downloaded executable, prepared automatically under
 a SHA-256-versioned directory in the current user's application data. It needs
@@ -294,7 +293,7 @@ download page shown in the update window.
 The updater downloads the standalone EXE. It refreshes embedded extension files
 in the stable AppData directory and a recognized existing `browser-extension`
 folder beside the EXE. When those files change, reload Glint in each browser
-profile's extensions manager. Browser windows stay open. ZIP documentation and
+profile's extensions manager. When upgrading from an older extension, click **Reload** once on its Glint card to enable closed-page recording. Browser windows stay open. ZIP documentation and
 extension source copies are not managed by the runtime updater.
 
 Older Glint versions without this feature need one manual upgrade first:

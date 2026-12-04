@@ -8,11 +8,11 @@ This register applies to the public product site. The Windows application keeps 
 
 ## Users
 
-Windows users working with many Chrome and Edge tabs across windows and browser profiles. They need to locate an already-open page without inspecting each window.
+Windows users working with many Chrome and Edge tabs across windows and browser profiles. They need to locate an already-open page without inspecting each window, or find an ordinary web page they recently closed.
 
 ## Product purpose
 
-Provide one keyboard-accessible search window for connected browser tabs. Search matches titles and URLs; selecting a result returns to its browser tab and window.
+Provide one keyboard-accessible search window for connected browser tabs. Search matches titles and URLs; selecting a live result returns to its browser tab and window. Selecting a recently closed page reopens its URL in a new browser window.
 
 ## Brand personality
 

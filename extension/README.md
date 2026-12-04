@@ -1,6 +1,8 @@
 # Glint 浏览器扩展
 
-Chrome 和 Edge 共用这个 Manifest V3 扩展。扩展只读取标签页元数据（ID、窗口 ID、标题、网址和激活状态），不会注入脚本或读取网页正文。每个需要搜索的浏览器配置文件都必须安装并启用扩展。
+Chrome 和 Edge 共用这个 Manifest V3 扩展。扩展只读取标签页元数据（ID、窗口 ID、标题、网址、激活状态和用于排除无痕标签页的 `incognito` 状态），不会注入脚本或读取网页正文。每个需要搜索的浏览器配置文件都必须安装并启用扩展。
+
+从旧版本升级后，请在每个已连接配置文件的扩展管理页点击 Glint 卡片上的**重新加载**，以启用关闭原因同步。
 
 ## 安装和连接
 
@@ -75,9 +77,9 @@ Every extension → bridge message includes `desktopGeneration: N`, copied from 
 Browser → desktop:
 
 - `hello`: `{type, version, sessionId, browser: "chrome"|"edge", profileId, profileLabel?}`. `sessionId` is unique to one native connection; `profileId` is generated once and stored in `storage.local`; it is intentionally independent from Chrome/Edge's private profile name.
-- `snapshot`: `{type, version, tabs: [{tabId, windowId, title, url, active}]}` after every initial connection/reconnection.
-- `upsert`: `{type, version, tab: {tabId, windowId, title, url, active}}` for create/update/activate/attach/detach events.
-- `remove`: `{type, version, tabId}` when a tab closes or can no longer be read.
+- `snapshot`: `{type, version, tabs: [{tabId, windowId, title, url, active, incognito}]}` after every initial connection/reconnection.
+- `upsert`: `{type, version, tab: {tabId, windowId, title, url, active, incognito}}` for create/update/activate/attach/detach events.
+- `remove`: `{type, version, tabId, reason}`. Only `closed` and `window_closed` denote a real close. Other reasons are `replaced`, `unavailable` and `unclassified`; a missing reason from an older client is treated as unclassified.
 
 Desktop → browser:
 
@@ -95,7 +97,7 @@ replacement cannot leave the old ID in search results. Normal closes update
 the desktop index immediately over the existing connection; no reconnect is
 needed. Another open tab with the same URL remains a separate result.
 
-A dropped native connection, such as an unexpectedly terminated bridge, is retried with exponential backoff (500 ms through 30 s). A native port opening alone does not send metadata or reset that backoff. Normal desktop exit leaves the existing bridge waiting; desktop restart automatically sends a new `hello` and complete snapshot after the next connected acknowledgement. The index is memory-only and is rebuilt after restart. If the first snapshot query fails, the extension rebuilds its native connection and retries rather than staying unsynchronized.
+A dropped native connection, such as an unexpectedly terminated bridge, is retried with exponential backoff (500 ms through 30 s). A native port opening alone does not send metadata or reset that backoff. Normal desktop exit leaves the existing bridge waiting; desktop restart automatically sends a new `hello` and complete snapshot after the next connected acknowledgement. The live tab index is memory-only and rebuilt after restart. Separately, the desktop archives eligible real HTTP(S) closes locally, using the last indexed tab only when it explicitly has `incognito: false`. If the first snapshot query fails, the extension rebuilds its native connection and retries rather than staying unsynchronized.
 
 ## Tests
 

@@ -172,7 +172,7 @@
     '标签页数据会上传吗？': 'Is my tab data uploaded?',
     'Glint 在本机接收已连接配置文件的标签页标题、网址等信息，并在内存中建立搜索索引，不将这些数据上传到云端。本网页的搜索演示仅使用固定示例数据。': 'Glint receives tab titles, URLs and related information from connected profiles locally and builds a search index in memory. This data is not uploaded to the cloud. The demo on this page uses fixed sample data only.',
     '搜索数据会上传吗？': 'Is my search data uploaded?',
-    'Glint 在本机接收已连接配置文件的标签页标题、网址等信息，并读取桌面窗口标题和受支持的记事本标签，在内存中建立搜索索引，不将这些数据上传到云端。本网页的搜索演示仅使用固定示例数据。': 'Glint reads connected browser tab details, desktop window titles and supported Notepad tabs locally, then builds an in-memory search index. This data is not uploaded to the cloud. The demo on this page uses fixed sample data only.',
+    '活动标签页与桌面窗口的搜索索引只保存在内存中。符合条件的已关闭普通网页会保存在本机，不记录无痕标签页。这些数据不会上传到云端。本网页的搜索演示仅使用固定示例数据。': 'The live tab and window indexes stay in memory. Eligible closed pages are saved locally; private tabs are excluded. None of this data is uploaded to the cloud. The demo uses fixed sample data only.',
     '桌面窗口和 Sublime 标签页能单独搜索吗？': 'Can I search desktop windows and Sublime tabs individually?',
     '符合条件且可见的普通顶层窗口都能按窗口标题搜索。Windows 11 记事本通过 UI Automation 提供可选择的标签时，会显示为独立结果；Sublime Text 的自绘标签没有通过 UI Automation 暴露，因此当前只搜索它的窗口，不提供 Sublime 插件。': 'Eligible visible top-level windows are searchable by title. Windows 11 Notepad tabs appear individually when UI Automation exposes them as selectable controls. Sublime Text draws its own tabs without exposing them through UI Automation, so this version searches its window only and includes no Sublime plugin.',
     '查看架构说明 ↗': 'Read about the architecture ↗',

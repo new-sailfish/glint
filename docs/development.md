@@ -4,8 +4,7 @@
 
 Glint is a C++20 Windows application with a shared Chrome/Edge Manifest V3
 extension. The desktop and native bridge use the same executable bytes under
-different names. The core library has no third-party dependencies; the extension
-tests use Node's built-in runner.
+different names. The `glint_core` library has no third-party dependencies. The separate `glint_tab_history` target statically compiles the bundled SQLite amalgamation from `third_party/sqlite` with FTS5; the final EXE still depends only on Windows system DLLs. Extension tests use Node's built-in runner.
 
 ## Toolchain and build
 
@@ -58,7 +57,7 @@ comment-only changes do not need another application test run.
 npm --prefix extension test
 ```
 
-These cover metadata normalization, snapshot/event races, tab closure,
+These cover metadata normalization, snapshot/event races, true tab and window closes versus replacements and unreadable tabs, incognito filtering,
 activation and focus, profile identity, reconnect backoff, desktop generations,
 status UI and the bundled public-key ID. No external test framework is needed.
 
@@ -112,7 +111,7 @@ native bridge. The test starts only its own desktop and bridge processes; it
 does not operate browser windows or replace real Chrome/Edge validation.
 
 C++ tests cover strict JSON and UTF-8, partial framing, isolated tab indexes,
-search and removal, registration, extension extraction and browser launch.
+search and removal, registration, extension extraction and browser launch. The `glint_tab_history` tests cover LRU eviction, the 20/21-event and 30-second boundaries with a fake clock, nonblocking closes with a blocked writer, retry, 30-day and 10,000-row pruning, and FTS5 search. Core and extension tests check closure reasons and privacy metadata. Launch tests check URL validation, exact new-window arguments and browser fallback; search-window tests check closed-result labels, high contrast, URL deduplication and stale query replies.
 Windows tests cover the connection guide's state transitions, focus and
 100/150/200% DPI layouts, plus duplex pipes, disconnects, cancellation, queue
 limits and stalled peers.
