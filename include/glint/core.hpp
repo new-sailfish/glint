@@ -100,8 +100,12 @@ using ConnectionId = std::uint64_t;
 // supplied by the desktop process and never enter the browser TabIndex.
 enum class TabSource { Browser, Window, UiTab, History };
 
+inline std::wstring_view history_url_key_view(std::wstring_view url) {
+    return url.substr(0, url.find(L'#'));
+}
+
 inline std::wstring history_url_key(std::wstring_view url) {
-    return std::wstring(url.substr(0, url.find(L'#')));
+    return std::wstring(history_url_key_view(url));
 }
 
 struct TabKey {

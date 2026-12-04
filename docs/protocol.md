@@ -83,6 +83,12 @@ indexed snapshot or upsert explicitly contained `incognito:false`. The remove
 frame never supplies a title or URL. Snapshot replacement, reconnect and
 disconnect never generate history entries.
 
+Each accepted removal retires that tab from its connection. For an eligible
+close, the desktop compares the removed URL with the remaining indexed URLs
+across all synchronized connections, including the sender. It ignores only the
+fragment. If any copy remains, history is unchanged; otherwise the URL's close
+count increases by one (starting at one for a new record).
+
 The desktop requests activation through the bridge (the request may include
 `requestId`, `tabId`, and `windowId`). The bridge reports the result as:
 

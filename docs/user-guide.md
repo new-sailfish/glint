@@ -338,8 +338,13 @@ read arbitrary application content. Local extension storage holds its profile id
 optional label and language preference. The extension UI loads no external
 scripts, fonts or other dependencies. The browser tab and window indexes are
 memory-only and are rebuilt from current tabs and windows after reconnecting or
-restarting. Separately, Glint saves ordinary HTTP(S) pages closed while the bridge
-is connected in `%LOCALAPPDATA%\Glint\tab_history.db`. This local database contains
+restarting. Separately, Glint records an ordinary HTTP(S) page in
+`%LOCALAPPDATA%\Glint\tab_history.db` when its last open copy closes across
+all profiles currently synchronized with Glint. For example, if the page is open
+in both Chrome and Edge, closing the Chrome tab leaves history unchanged. Closing
+the remaining Edge tab then adds one to the page's close count. Addresses that
+differ only by a fragment (such as `#intro`) count as copies of the same page.
+This local database contains
 titles, full URLs (which may contain sensitive query strings), browser and profile
 labels, last-close times and counts. Private tabs and internal browser pages are
 excluded. URLs differing only by fragment share one record; the latest full URL

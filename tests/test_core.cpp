@@ -15,7 +15,65 @@ static Json tab(std::int64_t id, const char* title, const char* url, bool active
                         {"url", url}, {"active", active}, {"pinned", false}};
 }
 
+static Json public_tab(int id, const char* title, const char* url) {
+    auto item = tab(id, title, url);
+    item["incognito"] = false;
+    return item;
+}
+
+static Json snapshot(Json::Array tabs) {
+    return Json::Object{{"type", "snapshot"}, {"version", 1}, {"tabs", std::move(tabs)}};
+}
+
+static Json remove_tab(int id, const char* reason = "closed") {
+    return Json::Object{{"type", "remove"}, {"version", 1}, {"tabId", id}, {"reason", reason}};
+}
+
+static void test_duplicate_closes() {
+    for (const char* reason : {"closed", "window_closed"}) {
+        glint::TabIndex index;
+        std::optional<glint::Tab> closed;
+        assert(index.apply(11, hello("Chrome", "Default")));
+        assert(index.apply(22, hello("Edge", "Work")));
+        assert(index.apply(11, snapshot({public_tab(1, "First", "https://dup.test/doc#first"),
+                                         public_tab(2, "Second", "https://dup.test/doc#second")})));
+        assert(index.apply(11, remove_tab(1, reason), &closed) && !closed && index.tab_count() == 1);
+        assert(index.apply(22, snapshot({public_tab(2, "Last", "https://dup.test/doc#last")})));
+        assert(index.apply(11, remove_tab(2, reason), &closed) && !closed && index.tab_count() == 1);
+        assert(index.apply(22, remove_tab(2, reason), &closed) && closed && index.tab_count() == 0);
+        assert(closed->key.target_id == L"https://dup.test/doc" && closed->url == L"https://dup.test/doc#last");
+        assert(closed->title == L"Last" && closed->browser == L"Edge" && closed->close_count == 1);
+        assert(index.apply(22, remove_tab(2, reason), &closed) && !closed);
+    }
+}
+
+static void test_duplicate_navigation_and_disconnect() {
+    glint::TabIndex index;
+    std::optional<glint::Tab> closed;
+    assert(index.apply(11, hello("Chrome", "Default")));
+    assert(index.apply(22, hello("Edge", "Work")));
+    const auto original = snapshot({public_tab(1, "Original", "https://dup.test/doc?q=1#old")});
+    assert(index.apply(11, original));
+    assert(index.apply(22, original));
+    assert(index.apply(11, remove_tab(1), &closed) && !closed);
+    assert(index.apply(22, Json::Object{{"type", "upsert"}, {"version", 1},
+        {"tab", public_tab(1, "Destination", "https://dup.test/doc?q=2#new")}}, &closed) && !closed);
+    assert(index.apply(11, original));
+    assert(index.apply(22, remove_tab(1), &closed) && closed);
+    assert(closed->title == L"Destination" && closed->url == L"https://dup.test/doc?q=2#new");
+    assert(closed->key.target_id == L"https://dup.test/doc?q=2");
+
+    assert(index.apply(22, original));
+    assert(index.disconnect(22) && index.tab_count() == 1);
+    assert(!index.apply(22, remove_tab(1), &closed) && !closed);
+    assert(index.apply(11, remove_tab(1), &closed) && closed);
+    assert(closed->title == L"Original" && closed->url == L"https://dup.test/doc?q=1#old");
+    assert(closed->close_count == 1);
+}
+
 int main() {
+    test_duplicate_closes();
+    test_duplicate_navigation_and_disconnect();
     {
         const auto source = Json::Object{{"message", "中文 😀\n"}, {"ok", true}, {"n", 42}};
         const auto encoded = Json(source).dump();

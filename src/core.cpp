@@ -491,26 +491,33 @@ bool TabIndex::apply(ConnectionId connection_id, const Json& message, std::optio
         }
         if (type == "remove") {
             const auto tab_id = integer_field(message, "tabId");
-            const auto existing = state.tabs.find(tab_id);
             const auto reason = string_field(message, "reason", false);
             const bool is_close = reason == "closed" || reason == "window_closed";
-            if (closed && is_close && existing != state.tabs.end() && can_archive(existing->second)) {
-                const auto& live = existing->second;
+            auto removed = state.tabs.extract(tab_id);
+            state.info.tab_count = state.tabs.size();
+            std::erase_if(state.activations, [tab_id](const auto& pending) {
+                return pending.second.tab_id == tab_id;
+            });
+            if (closed && is_close && removed && can_archive(removed.mapped())) {
+                auto& live = removed.mapped();
+                auto key = history_url_key(live.url);
+                for (const auto& [id, connection] : states_) {
+                    if (connection.info.synchronized && std::ranges::any_of(connection.tabs, [&](const auto& entry) {
+                        return history_url_key_view(entry.second.url) == key;
+                    })) return true;
+                }
                 Tab archived;
-                archived.key = {0, 0, TabSource::History, history_url_key(live.url)};
-                archived.title = live.title;
-                archived.url = live.url;
-                archived.browser = live.browser;
-                archived.profile_label = live.profile_label;
+                archived.key = {0, 0, TabSource::History, std::move(key)};
+                archived.title = std::move(live.title);
+                archived.url = std::move(live.url);
+                archived.browser = std::move(live.browser);
+                archived.profile_label = std::move(live.profile_label);
                 archived.closed_at = std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 archived.close_count = 1;
                 *closed = std::move(archived);
             }
-            std::erase_if(state.activations, [tab_id](const auto& pending) {
-                return pending.second.tab_id == tab_id;
-            });
-            state.tabs.erase(tab_id); state.info.tab_count = state.tabs.size(); return true;
+            return true;
         }
         if (type == "activate_result") {
             const auto request_id = string_field(message, "requestId");
